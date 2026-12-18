@@ -11,6 +11,7 @@ import * as bcrypt from 'bcryptjs';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CreateAuthDto, LoginAuthDto } from './dto/create-auth.dto';
 import { sendEmail } from 'src/common/utils/mail-service';
+import { buildOtpEmailHtml } from 'src/common/utils/base-email.template';
 import { buildWelcomeEmail } from 'src/common/utils/welcome-email.template';
 import { UpdateAuthDto } from './dto/update-auth.dto';
 import { PaginationDto } from 'src/common/utils/pagination.dto';
@@ -49,10 +50,21 @@ export class AuthService {
         },
       });
 
+      const signupGreeting = dto.firstName?.trim()
+        ? `Hi, ${dto.firstName.trim()}.`
+        : 'Hi there.';
       await sendEmail({
         to: dto.email,
-        subject: 'Verify your email',
-        text: `Your OTP is: ${otp}`,
+        subject: 'Verify your SurveyGeek account',
+        text: `Your OTP is: ${otp}. It expires in 30 minutes.`,
+        html: buildOtpEmailHtml({
+          title: 'Verify your SurveyGeek account',
+          greeting: signupGreeting,
+          intro:
+            'Thank you for signing up with SurveyGeek. Use the verification code below to verify your email address.',
+          otp,
+          expiresInText: '30 minutes',
+        }),
       });
 
       return {
@@ -127,14 +139,17 @@ export class AuthService {
         user.ipAddress !== data.ip || user.browserAgent !== data.userAgent;
 
       if (isNewDevice) {
+        const loginGreeting = user.firstName?.trim()
+          ? `Hi, ${user.firstName.trim()}.`
+          : 'Hi there.';
         await sendEmail({
           to: user.email,
           subject: 'New Login Detected',
-          text: `We noticed a login from a new device or browser.
-                  Details:
-                  - IP Address: ${data.ip}
-                  - Browser: ${data.userAgent}
-                  If this was you, no action is needed. Otherwise, please reset your password immediately.`,
+          greeting: loginGreeting,
+          text: `We noticed a login to your SurveyGeek account from a new device or browser.\n\nIP Address: ${data.ip}\nBrowser: ${data.userAgent}`,
+          note: {
+            text: 'If this was you, no action is needed. Otherwise, please reset your password immediately.',
+          },
         });
         // 2️⃣ Update the stored info
         await this.prisma.user.update({
@@ -424,10 +439,21 @@ export class AuthService {
     });
 
     // Send OTP via email (your mailer service)
+    const resetGreeting = user.firstName?.trim()
+      ? `Hi, ${user.firstName.trim()}.`
+      : 'Hi there.';
     await sendEmail({
       to: user.email,
       subject: 'Password Reset OTP',
       text: `Your OTP is ${otp}. It expires in 10 minutes.`,
+      html: buildOtpEmailHtml({
+        title: 'Password Reset OTP',
+        greeting: resetGreeting,
+        intro:
+          'We received a request to reset your SurveyGeek password. Enter the code below to continue.',
+        otp,
+        expiresInText: '10 minutes',
+      }),
     });
 
     return { message: 'OTP sent to email' };
@@ -531,10 +557,20 @@ export class AuthService {
         data: { otp, otpExpiresAt },
       });
 
+      const otpGreeting = user.firstName?.trim()
+        ? `Hi, ${user.firstName.trim()}.`
+        : 'Hi there.';
       await sendEmail({
         to: email,
-        subject: 'Your OTP Code',
+        subject: 'Your SurveyGeek OTP Code',
         text: `Your OTP is: ${otp}. It expires in 30 minutes.`,
+        html: buildOtpEmailHtml({
+          title: 'Your SurveyGeek OTP Code',
+          greeting: otpGreeting,
+          intro: 'Use the verification code below to verify your email address.',
+          otp,
+          expiresInText: '30 minutes',
+        }),
       });
 
       return { message: 'OTP sent successfully' };

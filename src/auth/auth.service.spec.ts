@@ -71,8 +71,8 @@ describe('AuthService', () => {
         expect.objectContaining({
           to: 'ada@example.com',
           subject: 'Welcome to SurveyGeek, Ada!',
-          text: expect.stringContaining('Hi Ada,'),
-          html: expect.stringContaining('Hi Ada,'),
+          text: expect.stringContaining('Hi, Ada.'),
+          html: expect.stringContaining('Hi, Ada.'),
         }),
       );
     });
@@ -147,7 +147,9 @@ describe('AuthService', () => {
 
       const fallback = buildWelcomeEmail({ firstName: null });
       expect(fallback.subject).toBe('Welcome to SurveyGeek!');
-      expect(fallback.text).toContain('Hi there,');
+      expect(fallback.text).toContain('Hi there.');
+      expect(fallback.html).toContain('... Where Data Meets Precision!');
+      expect(fallback.html).toContain('cid:surveygeek-logo');
     });
   });
 });
