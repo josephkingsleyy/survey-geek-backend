@@ -1,5 +1,6 @@
 import {
   Injectable,
+  Logger,
   UnauthorizedException,
   BadRequestException,
   InternalServerErrorException,
@@ -10,11 +11,14 @@ import * as bcrypt from 'bcryptjs';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CreateAuthDto, LoginAuthDto } from './dto/create-auth.dto';
 import { sendEmail } from 'src/common/utils/mail-service';
+import { buildWelcomeEmail } from 'src/common/utils/welcome-email.template';
 import { UpdateAuthDto } from './dto/update-auth.dto';
 import { PaginationDto } from 'src/common/utils/pagination.dto';
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private prisma: PrismaService,
     private jwtService: JwtService,
@@ -301,12 +305,50 @@ export class AuthService {
         safeData.password = await bcrypt.hash(safeData.password, 10);
       }
 
-      return await this.prisma.user.update({
+      let shouldSendWelcomeEmail = false;
+      if (safeData.hasOnboarded === true) {
+        const onboardingTransition = await this.prisma.user.updateMany({
+          where: {
+            id: userId,
+            OR: [{ hasOnboarded: false }, { hasOnboarded: null }],
+          },
+          data: { hasOnboarded: true },
+        });
+        shouldSendWelcomeEmail = onboardingTransition.count > 0;
+      }
+
+      const updatedUser = await this.prisma.user.update({
         where: { id: userId },
         data: safeData,
       });
+
+      if (shouldSendWelcomeEmail && updatedUser.email) {
+        this.sendWelcomeEmail(updatedUser.email, updatedUser.firstName);
+      }
+
+      return updatedUser;
     } catch (err) {
       throw new InternalServerErrorException(err.message);
+    }
+  }
+
+  private sendWelcomeEmail(email: string, firstName?: string | null) {
+    try {
+      const { subject, text, html } = buildWelcomeEmail({ firstName });
+      void sendEmail({
+        to: email,
+        subject,
+        text,
+        html,
+      }).catch((mailErr) => {
+        this.logger.error(
+          `Failed to send welcome email to ${email}: ${mailErr?.message || mailErr}`,
+        );
+      });
+    } catch (mailErr: any) {
+      this.logger.error(
+        `Failed to prepare welcome email for ${email}: ${mailErr?.message || mailErr}`,
+      );
     }
   }
 
