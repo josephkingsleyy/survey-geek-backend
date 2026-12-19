@@ -241,6 +241,8 @@ model Survey {
   feedbackTitle             String?
   feedbackMessage           String?
   showResponseSummary       Boolean?         @default(true)
+  isFree                    Boolean          @default(false)
+  requireAuth               Boolean          @default(true)
 }
 
 model Section {
@@ -305,25 +307,28 @@ model MatrixField {
 }
 
 model Response {
-  id            Int      @id @default(autoincrement())
-  userId        Int
-  surveyId      Int
-  questionId    Int
-  answerText    String?
-  rating        Int?
-  uploadUrl     String?
-  matrixRow     String?
-  matrixCol     String?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-  answerOption  Json?
-  answerOptions Json?
-  matrixAnswer  Json?
-  question      Question @relation(fields: [questionId], references: [id])
-  survey        Survey   @relation(fields: [surveyId], references: [id])
-  user          User     @relation(fields: [userId], references: [id])
+  id             Int      @id @default(autoincrement())
+  userId         Int?
+  guestSessionId String?
+  surveyId       Int
+  questionId     Int
+  answerText     String?
+  rating         Int?
+  uploadUrl      String?
+  matrixRow      String?
+  matrixCol      String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  answerOption   Json?
+  answerOptions  Json?
+  matrixAnswer   Json?
+  question       Question @relation(fields: [questionId], references: [id])
+  survey         Survey   @relation(fields: [surveyId], references: [id])
+  user           User?    @relation(fields: [userId], references: [id])
 
   @@unique([userId, questionId])
+  @@unique([guestSessionId, questionId])
+  @@index([surveyId, guestSessionId])
 }
 
 model Notification {

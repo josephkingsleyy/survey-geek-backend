@@ -142,7 +142,7 @@ export class AuthService {
         const loginGreeting = user.firstName?.trim()
           ? `Hi, ${user.firstName.trim()}.`
           : 'Hi there.';
-        await sendEmail({
+        void sendEmail({
           to: user.email,
           subject: 'New Login Detected',
           greeting: loginGreeting,
@@ -150,6 +150,10 @@ export class AuthService {
           note: {
             text: 'If this was you, no action is needed. Otherwise, please reset your password immediately.',
           },
+        }).catch((mailErr) => {
+          this.logger.error(
+            `Failed to send new-login alert to ${user.email}: ${mailErr?.message || mailErr}`,
+          );
         });
         // 2️⃣ Update the stored info
         await this.prisma.user.update({

@@ -10,11 +10,13 @@ import {
   NotFoundException,
   Query,
   UseGuards,
+  Headers,
 } from '@nestjs/common';
 import { ResponseService } from './response.service';
 import { CreateResponseDto } from './dto/create-response.dto';
 import { UpdateResponseDto } from './dto/update-response.dto';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
+import { OptionalAuth } from 'src/common/decorators/optional-auth.decorator';
 import { Roles } from 'src/common/decorators/roles.decorator';
 import { PaginationDto } from 'src/common/utils/pagination.dto';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
@@ -36,12 +38,18 @@ export class ResponseController {
     status: 201,
     description: 'Response submitted successfully. Returns surveyCompleted and reward info if survey is completed.',
   })
+  @OptionalAuth()
   @Post()
   async create(
     @Body() createResponseDto: CreateResponseDto,
-    @CurrentUser('sub') sub: number,
+    @CurrentUser('sub') sub: number | undefined,
+    @Headers('x-guest-session-id') guestSessionHeader?: string,
   ) {
-    return this.responseService.create(createResponseDto, sub);
+    return this.responseService.create(
+      createResponseDto,
+      sub,
+      guestSessionHeader,
+    );
   }
 
   @ApiOperation({ summary: 'Get all responses across all surveys (Admin only)' })
@@ -100,12 +108,20 @@ export class ResponseController {
 
   @ApiOperation({ summary: 'Update a response by ID' })
   @ApiParam({ name: 'id', description: 'Response ID' })
+  @OptionalAuth()
   @Patch(':id')
   async update(
     @Param('id', ParseIntPipe) id: number,
     @Body() updateResponseDto: UpdateResponseDto,
+    @CurrentUser('sub') sub: number | undefined,
+    @Headers('x-guest-session-id') guestSessionHeader?: string,
   ) {
-    const updated = await this.responseService.update(id, updateResponseDto);
+    const updated = await this.responseService.update(
+      id,
+      updateResponseDto,
+      sub,
+      guestSessionHeader,
+    );
     if (!updated)
       throw new NotFoundException(`Response with ID ${id} not found`);
     return updated;
@@ -113,9 +129,18 @@ export class ResponseController {
 
   @ApiOperation({ summary: 'Delete a response by ID' })
   @ApiParam({ name: 'id', description: 'Response ID' })
+  @OptionalAuth()
   @Delete(':id')
-  async remove(@Param('id', ParseIntPipe) id: number) {
-    const deleted = await this.responseService.remove(id);
+  async remove(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser('sub') sub: number | undefined,
+    @Headers('x-guest-session-id') guestSessionHeader?: string,
+  ) {
+    const deleted = await this.responseService.remove(
+      id,
+      sub,
+      guestSessionHeader,
+    );
     if (!deleted)
       throw new NotFoundException(`Response with ID ${id} not found`);
     return deleted;

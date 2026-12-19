@@ -5,6 +5,7 @@ import { JwtStrategy } from './jwt.strategy';
 import { PassportModule } from '@nestjs/passport';
 import { JwtModule } from '@nestjs/jwt';
 import { PrismaModule } from 'src/prisma/prisma.module';
+import { jwtConstants } from 'src/common/decorators/constants';
 
 @Module({
   controllers: [AuthController],
@@ -13,9 +14,11 @@ import { PrismaModule } from 'src/prisma/prisma.module';
   imports: [
     PrismaModule,
     PassportModule,
-    JwtModule.register({
-      secret: process.env.JWT_SECRET,
-      signOptions: { expiresIn: '1d' },
+    JwtModule.registerAsync({
+      useFactory: () => ({
+        secret: process.env.JWT_SECRET || jwtConstants.secret,
+        signOptions: { expiresIn: '1d' },
+      }),
     }),
   ],
 })

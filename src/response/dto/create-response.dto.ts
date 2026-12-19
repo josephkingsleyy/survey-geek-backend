@@ -79,4 +79,12 @@ export class CreateResponseDto {
   @ApiPropertyOptional({ example: { rowId: 1, colId: 2 } })
   @IsOptional()
   matrixAnswer?: any;
+
+  @ApiPropertyOptional({
+    example: '550e8400-e29b-41d4-a716-446655440000',
+    description: 'Anonymous guest session identifier for public free surveys',
+  })
+  @IsOptional()
+  @IsString()
+  guestSessionId?: string;
 }

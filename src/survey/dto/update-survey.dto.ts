@@ -338,4 +338,14 @@ export class UpdateSurveyDto {
   @IsOptional()
   @IsArray()
   rejectionHistory?: any[];
+
+  @ApiPropertyOptional({ example: false })
+  @IsOptional()
+  @IsBoolean()
+  isFree?: boolean;
+
+  @ApiPropertyOptional({ example: true })
+  @IsOptional()
+  @IsBoolean()
+  requireAuth?: boolean;
 }

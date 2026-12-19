@@ -6,6 +6,7 @@ import {
   Injectable,
   InternalServerErrorException,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CreateSurveyDto } from './dto/create-survey.dto';
@@ -63,8 +64,43 @@ export class SurveyService {
     }
   }
 
+  private countUniqueRespondents(
+    responses: Array<{
+      id?: number;
+      userId?: number | null;
+      guestSessionId?: string | null;
+    }> = [],
+  ): number {
+    const keys = new Set<string>();
+    for (const resp of responses) {
+      if (resp.userId != null) {
+        keys.add(`user:${resp.userId}`);
+      } else if (resp.guestSessionId) {
+        keys.add(`guest:${resp.guestSessionId}`);
+      } else if (resp.id != null) {
+        keys.add(`anon:${resp.id}`);
+      }
+    }
+    return keys.size;
+  }
+
   async create(createSurveyDto: CreateSurveyDto, userId: number) {
-    await this.validateAndProcessAudienceAndInterests(createSurveyDto);
+    const isFree = Boolean(createSurveyDto.isFree);
+    const requireAuth = isFree ? false : (createSurveyDto.requireAuth ?? true);
+
+    if (isFree) {
+      createSurveyDto.targetAudience = 'public';
+      createSurveyDto.audienceOccupation = undefined;
+      createSurveyDto.audienceState = undefined;
+      createSurveyDto.timeline = undefined;
+      createSurveyDto.modeOfCollection = undefined;
+      createSurveyDto.questionNumber = undefined;
+      createSurveyDto.support = undefined;
+      createSurveyDto.minResponse = 0;
+    } else {
+      await this.validateAndProcessAudienceAndInterests(createSurveyDto);
+    }
+
     const { questions, surveyInterestIds, audienceOccupation, audienceState, ...surveyData } = createSurveyDto;
 
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
@@ -73,34 +109,32 @@ export class SurveyService {
     const charset = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
     const slug = Array.from({ length: 12 }, () => charset.charAt(Math.floor(Math.random() * charset.length))).join('');
 
-    // 🔍 Debug: log the raw pricing fields so you can verify they match config keys
-    // console.log('[PricingDebug]', {
-    //   targetAudience: createSurveyDto.targetAudience,
-    //   minResponse: createSurveyDto.minResponse,
-    //   timeline: createSurveyDto.timeline,
-    //   modeOfCollection: createSurveyDto.modeOfCollection,
-    //   questionNumber: createSurveyDto.questionNumber,
-    //   support: createSurveyDto.support,
-    // });
-    const calculatedPrice = this.pricingService.calculatePrice(createSurveyDto);
-    const pointCalculation = await this.surveyPointService.calculateSurveyPoints(createSurveyDto);
+    const calculatedPrice = isFree ? 0 : this.pricingService.calculatePrice(createSurveyDto);
+    const pointCalculation = isFree
+      ? { level: 0, points: 0 }
+      : await this.surveyPointService.calculateSurveyPoints(createSurveyDto);
 
     // ── Transaction: only fast DB writes in here ─────────────────────────────
     const result = await this.prisma.$transaction(async (tx) => {
-      const wallet = await tx.wallet.findUnique({ where: { userId } });
-      if (!wallet) throw new NotFoundException('Wallet not found');
-      if (wallet.balance < calculatedPrice) throw new BadRequestException('Insufficient points');
+      let wallet: { id: number; balance: number } | null = null;
+      if (!isFree) {
+        wallet = await tx.wallet.findUnique({ where: { userId } });
+        if (!wallet) throw new NotFoundException('Wallet not found');
+        if (wallet.balance < calculatedPrice) throw new BadRequestException('Insufficient points');
 
-      await tx.wallet.update({
-        where: { userId },
-        data: { balance: { decrement: calculatedPrice } },
-      });
+        await tx.wallet.update({
+          where: { userId },
+          data: { balance: { decrement: calculatedPrice } },
+        });
+      }
 
       const survey = await tx.survey.create({
         data: {
           ...surveyData,
           slug,
           userId,
+          isFree,
+          requireAuth,
           price: calculatedPrice,
           calculatedLevel: pointCalculation.level,
           calculatedPoints: pointCalculation.points,
@@ -113,14 +147,16 @@ export class SurveyService {
         include: { surveyInterests: true },
       });
 
-      await tx.walletTransaction.create({
-        data: {
-          walletId: wallet.id,
-          amount: -calculatedPrice,
-          type: 'debit',
-          description: `Survey creation with id:${survey.id} and title: ${survey.title}, ${calculatedPrice}`,
-        },
-      });
+      if (!isFree && wallet) {
+        await tx.walletTransaction.create({
+          data: {
+            walletId: wallet.id,
+            amount: -calculatedPrice,
+            type: 'debit',
+            description: `Survey creation with id:${survey.id} and title: ${survey.title}, ${calculatedPrice}`,
+          },
+        });
+      }
 
       const section = await tx.section.create({
         data: {
@@ -181,28 +217,29 @@ export class SurveyService {
 
     // ── Side-effects: run after transaction commits, don't block the response ─
     // Fire-and-forget — failures here won't roll back the survey
+    if (!isFree) {
+      const lineItems = buildInvoiceLineItems(createSurveyDto);
+      const htmlBody = buildInvoiceEmail({
+        surveyTitle: result?.title ?? "untitle survey",
+        surveyId: result?.id,
+        userEmail: user?.email,
+        lineItems,
+        total: calculatedPrice,
+      });
+      sendEmail({
+        to: user.email,
+        subject: `Invoice – ${result.title} (${calculatedPrice.toLocaleString()} pts deducted)`,
+        text: `Your survey "${result.title}" was created successfully. Your wallet was debited ${calculatedPrice} points.`,
+        html: htmlBody,
+      }).catch((err) => console.error('❌ Email failed:', err));
 
-    const lineItems = buildInvoiceLineItems(createSurveyDto);
-    const htmlBody = buildInvoiceEmail({
-      surveyTitle: result?.title ?? "untitle survey",
-      surveyId: result?.id,
-      userEmail: user?.email,
-      lineItems,
-      total: calculatedPrice,
-    });
-    sendEmail({
-      to: user.email,
-      subject: `Invoice – ${result.title} (${calculatedPrice.toLocaleString()} pts deducted)`,
-      text: `Your survey "${result.title}" was created successfully. Your wallet was debited ${calculatedPrice} points.`,
-      html: htmlBody,
-    }).catch((err) => console.error('❌ Email failed:', err));
-
-    this.notificationService.create({
-      title: 'Debit Notification',
-      message: `Your survey "${result.title}" was created successfully. Your wallet was debited ${calculatedPrice} points.`,
-      userId,
-      type: 'debit',
-    }).catch((err) => console.error('❌ Notification failed:', err));
+      this.notificationService.create({
+        title: 'Debit Notification',
+        message: `Your survey "${result.title}" was created successfully. Your wallet was debited ${calculatedPrice} points.`,
+        userId,
+        type: 'debit',
+      }).catch((err) => console.error('❌ Notification failed:', err));
+    }
 
     return result;
   }
@@ -359,7 +396,10 @@ export class SurveyService {
     });
 
     return {
-      data: surveys,
+      data: surveys.map((s) => ({
+        ...s,
+        respondentCount: this.countUniqueRespondents(s.responses),
+      })),
       total,
       page,
       lastPage: Math.ceil(total / limit),
@@ -506,7 +546,10 @@ export class SurveyService {
     });
 
     return {
-      data: surveys,
+      data: surveys.map((s) => ({
+        ...s,
+        respondentCount: this.countUniqueRespondents(s.responses),
+      })),
       total,
       page,
       lastPage: Math.ceil(total / limit),
@@ -515,7 +558,7 @@ export class SurveyService {
   }
 
   // 🔹 Get one survey
-  async findOne(slug: string) {
+  async findOne(slug: string, user?: any) {
     const survey = await this.prisma.survey.findFirst({
       where: { slug },
       include: {
@@ -540,7 +583,24 @@ export class SurveyService {
       throw new NotFoundException(`Survey with slug ${slug} not found`);
     }
 
-    return survey;
+    const isPublicPublished =
+      !survey.requireAuth && survey.status === SurveyStatus.PUBLISHED;
+
+    if (!isPublicPublished && !user) {
+      throw new UnauthorizedException(
+        'Authentication required to access this survey',
+      );
+    }
+
+    const isExpired = Boolean(
+      survey.endDate && new Date(survey.endDate).getTime() < Date.now(),
+    );
+
+    return {
+      ...survey,
+      user: user ? survey.user : undefined,
+      isExpired,
+    };
   }
   // survey.service.ts
 
@@ -722,26 +782,48 @@ export class SurveyService {
       0,
     );
 
-    const respondentsMap = new Map();
+    const respondentsMap = new Map<string, any>();
+    let guestCounter = 0;
     survey.responses.forEach((resp) => {
-      if (!respondentsMap.has(resp.userId)) {
-        respondentsMap.set(resp.userId, {
+      const key =
+        resp.userId != null
+          ? `user:${resp.userId}`
+          : resp.guestSessionId
+            ? `guest:${resp.guestSessionId}`
+            : `anon:${resp.id}`;
+
+      if (!respondentsMap.has(key)) {
+        let name: string;
+        if (resp.userId != null) {
+          name =
+            `${resp.user?.firstName || ''} ${resp.user?.lastName || ''}`.trim() ||
+            'Anonymous';
+        } else {
+          guestCounter += 1;
+          name = `Guest #${guestCounter}`;
+        }
+
+        respondentsMap.set(key, {
           userId: resp.userId,
-          name: `${resp.user?.firstName || ''} ${resp.user?.lastName || ''}`.trim() || 'Anonymous',
+          guestSessionId: resp.guestSessionId,
+          isGuest: resp.userId == null,
+          name,
           profilePhoto: resp.user?.profilePhoto,
           responseCount: 0,
           lastResponseDate: resp.updatedAt,
         });
       }
-      respondentsMap.get(resp.userId).responseCount++;
-      if (resp.updatedAt > respondentsMap.get(resp.userId).lastResponseDate) {
-        respondentsMap.get(resp.userId).lastResponseDate = resp.updatedAt;
+      const entry = respondentsMap.get(key);
+      entry.responseCount++;
+      if (resp.updatedAt > entry.lastResponseDate) {
+        entry.lastResponseDate = resp.updatedAt;
       }
     });
 
     const respondents = Array.from(respondentsMap.values()).map((r, index) => ({
       sn: index + 1,
       name: r.name,
+      isGuest: r.isGuest,
       progress: totalQuestions > 0 ? Math.min(100, Math.round((r.responseCount / totalQuestions) * 100)) : 0,
       profilePhoto: r.profilePhoto,
       lastActive: r.lastResponseDate,
@@ -768,7 +850,9 @@ export class SurveyService {
         id: r.id,
         url: r.uploadUrl,
         name: r?.uploadUrl?.split('/').pop(),
-        uploadedBy: `${r?.user?.firstName || ''} ${r?.user?.lastName || ''}`.trim(),
+        uploadedBy:
+          `${r?.user?.firstName || ''} ${r?.user?.lastName || ''}`.trim() ||
+          'Guest Respondent',
         date: r.createdAt
       }));
 
@@ -786,7 +870,9 @@ export class SurveyService {
     if (survey.status === 'PUBLISHED') {
       activities.push({
         title: survey.updatedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        subtitle: `Approved and published on ${survey.updatedAt.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })}`,
+        subtitle: survey.isFree
+          ? `Published on ${survey.updatedAt.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })}`
+          : `Approved and published on ${survey.updatedAt.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })}`,
         textcolor: 'warning',
         boldtext: true,
         line: true,
@@ -796,7 +882,9 @@ export class SurveyService {
     if (respondents.length > 0) {
       activities.push({
         title: 'Recent',
-        subtitle: `${respondents.length}/${survey.minResponse || 100} responses received`,
+        subtitle: survey.isFree
+          ? `${respondents.length} response${respondents.length === 1 ? '' : 's'} received`
+          : `${respondents.length}/${survey.minResponse || 100} responses received`,
         textcolor: 'secondary',
         boldtext: true,
         line: false,
@@ -1040,7 +1128,18 @@ export class SurveyService {
         throw new NotFoundException('Survey not found');
       }
 
-      const requestedStatus = updateSurveyDto.status;
+      // Free surveys skip admin review — automatically publish if PENDING is requested
+      const requestedStatus =
+        existingSurvey.isFree && updateSurveyDto.status === 'PENDING'
+          ? SurveyStatus.PUBLISHED
+          : updateSurveyDto.status;
+
+      if (existingSurvey.isFree) {
+        surveyData.status = requestedStatus;
+        surveyData.isFree = true;
+        surveyData.requireAuth = false;
+      }
+
       const statusChanged =
         requestedStatus !== undefined &&
         existingSurvey.status !== requestedStatus;
@@ -1078,31 +1177,33 @@ export class SurveyService {
               : null,
           }),
 
-          ...(price !== undefined && {
-            price: parseFloat(price as string),
-          }),
-
-          // Record review decision metadata.
-          ...((isPublishing || isRejecting) && {
-            reviewerId: sub!,
-            reviewedAt: new Date(),
-            ...(isPublishing && { rejectionReason: null }),
-            ...(isRejecting && {
-              rejectionHistory: [
-                ...((Array.isArray((existingSurvey as any).rejectionHistory)
-                  ? ((existingSurvey as any).rejectionHistory as any[])
-                  : [])),
-                {
-                  id: randomUUID(),
-                  reason:
-                    surveyData.rejectionReason ||
-                    'Survey rejected due to not meeting required standards!',
-                  reviewerId: sub,
-                  createdAt: new Date().toISOString(),
-                },
-              ],
+          ...(!existingSurvey.isFree &&
+            price !== undefined && {
+              price: parseFloat(price as string),
             }),
-          }),
+
+          // Record review decision metadata (paid surveys only).
+          ...(!existingSurvey.isFree &&
+            (isPublishing || isRejecting) && {
+              reviewerId: sub!,
+              reviewedAt: new Date(),
+              ...(isPublishing && { rejectionReason: null }),
+              ...(isRejecting && {
+                rejectionHistory: [
+                  ...((Array.isArray((existingSurvey as any).rejectionHistory)
+                    ? ((existingSurvey as any).rejectionHistory as any[])
+                    : [])),
+                  {
+                    id: randomUUID(),
+                    reason:
+                      surveyData.rejectionReason ||
+                      'Survey rejected due to not meeting required standards!',
+                    reviewerId: sub,
+                    createdAt: new Date().toISOString(),
+                  },
+                ],
+              }),
+            }),
         },
         include: {
           user: true,
@@ -1151,12 +1252,16 @@ export class SurveyService {
           sendEmail({
             to: updatedSurvey.user.email,
             subject: 'Survey Published',
-            text: `Your survey "${updatedSurvey.title}" has been approved and published.`,
+            text: updatedSurvey.isFree
+              ? `Your free survey "${updatedSurvey.title}" is now published and ready to share via link.`
+              : `Your survey "${updatedSurvey.title}" has been approved and published.`,
           }).catch((err) =>
             console.error('❌ Email failed:', err),
           );
         }
 
+        // Free surveys are shared manually via link — do not route/broadcast to community members
+        if (!updatedSurvey.isFree) {
         let userIds: number[] = [];
 
         if (updatedSurvey.targetAudience === 'specific') {
@@ -1249,6 +1354,7 @@ export class SurveyService {
             .catch((err) =>
               console.error('❌ Broadcast failed:', err),
             );
+        }
         }
       }
 
@@ -1900,6 +2006,13 @@ export class SurveyService {
 
       if (!survey || survey.userId !== userId) {
         throw new HttpException('Survey not found', HttpStatus.NOT_FOUND);
+      }
+
+      if (survey.isFree) {
+        return tx.survey.update({
+          where: { id },
+          data: { status: 'PUBLISHED' },
+        });
       }
 
       const wallet = await tx.wallet.findUnique({

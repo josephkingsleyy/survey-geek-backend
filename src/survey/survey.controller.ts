@@ -21,6 +21,7 @@ import {
   UpdateSurveyDto,
 } from './dto/update-survey.dto';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
+import { OptionalAuth } from 'src/common/decorators/optional-auth.decorator';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
 import { RolesGuard } from 'src/common/guards/roles.guard';
 import { Roles } from 'src/common/decorators/roles.decorator';
@@ -139,11 +140,13 @@ export class SurveyController {
 
   @ApiOperation({ summary: 'Get survey by slug' })
   @ApiParam({ name: 'slug', description: 'Survey unique slug' })
+  @OptionalAuth()
   @Get(':slug')
-  async findOne(@Param('slug') slug: string) {
+  async findOne(@Param('slug') slug: string, @CurrentUser() user: any) {
     try {
-      return await this.surveyService.findOne(slug);
+      return await this.surveyService.findOne(slug, user);
     } catch (err) {
+      if (err instanceof HttpException) throw err;
       throw new HttpException(err.message, HttpStatus.NOT_FOUND);
     }
   }

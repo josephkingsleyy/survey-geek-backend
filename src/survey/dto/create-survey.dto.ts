@@ -264,4 +264,22 @@ export class CreateSurveyDto {
   @IsOptional()
   @IsArray()
   rejectionHistory?: any[];
+
+  @ApiPropertyOptional({
+    example: false,
+    default: false,
+    description: 'When true, survey is free, skips review and wallet debit, and does not award incentives',
+  })
+  @IsOptional()
+  @IsBoolean()
+  isFree?: boolean;
+
+  @ApiPropertyOptional({
+    example: true,
+    default: true,
+    description: 'Whether respondents must sign in to access and submit responses (false for free public surveys)',
+  })
+  @IsOptional()
+  @IsBoolean()
+  requireAuth?: boolean;
 }
