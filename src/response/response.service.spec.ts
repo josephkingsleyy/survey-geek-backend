@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -29,6 +30,7 @@ describe('ResponseService', () => {
         delete: jest.fn(),
       },
       surveyRewardLog: { findUnique: jest.fn() },
+      surveySubmission: { findUnique: jest.fn(), upsert: jest.fn() },
     };
 
     notificationService = {
@@ -221,5 +223,49 @@ describe('ResponseService', () => {
     await expect(service.findMySurvey(11, undefined, 'guest-1')).rejects.toThrow(
       UnauthorizedException,
     );
+  });
+
+  it('records a SurveySubmission on submitSurvey and rejects repeat submissions when requireAuth=true', async () => {
+    const now = new Date();
+    prisma.survey.findUnique.mockResolvedValue({
+      id: 10,
+      status: SurveyStatus.PUBLISHED,
+      isFree: true,
+      requireAuth: true,
+      endDate: null,
+    });
+    prisma.surveySubmission.findUnique.mockResolvedValueOnce(null);
+    prisma.surveySubmission.upsert.mockResolvedValue({
+      id: 1,
+      userId: 42,
+      surveyId: 10,
+      submittedAt: now,
+    });
+
+    const first = await service.submitSurvey(10, 42);
+    expect(first.hasSubmitted).toBe(true);
+    expect(prisma.surveySubmission.upsert).toHaveBeenCalled();
+
+    prisma.surveySubmission.findUnique.mockResolvedValueOnce({ id: 1 });
+    await expect(service.submitSurvey(10, 42)).rejects.toThrow(ConflictException);
+  });
+
+  it('rejects creating new answers when user has already submitted a requireAuth=true survey', async () => {
+    prisma.survey.findFirst.mockResolvedValue({
+      id: 10,
+      userId: 1,
+      title: 'Limited Free Poll',
+      status: SurveyStatus.PUBLISHED,
+      isFree: true,
+      requireAuth: true,
+      calculatedPoints: 0,
+      endDate: null,
+      sections: [{ questions: [{ id: 101, required: true }] }],
+    });
+    prisma.surveySubmission.findUnique.mockResolvedValue({ id: 1 });
+
+    await expect(
+      service.create({ slug: 'limited-free', questionId: 101, answerText: 'Again' }, 42),
+    ).rejects.toThrow(ConflictException);
   });
 });

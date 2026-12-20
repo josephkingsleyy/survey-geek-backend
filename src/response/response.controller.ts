@@ -86,6 +86,16 @@ export class ResponseController {
     return this.responseService.findBySurvey(surveyId);
   }
 
+  @ApiOperation({ summary: 'Finalize a survey submission for the authenticated user' })
+  @ApiParam({ name: 'surveyId', description: 'Survey ID' })
+  @Post('submit/:surveyId')
+  async submitSurvey(
+    @Param('surveyId', ParseIntPipe) surveyId: number,
+    @CurrentUser('sub') sub: number,
+  ) {
+    return this.responseService.submitSurvey(surveyId, sub);
+  }
+
   @ApiOperation({ summary: 'Get my submitted responses for a specific survey' })
   @ApiParam({ name: 'surveyId', description: 'Survey ID' })
   @OptionalAuth()

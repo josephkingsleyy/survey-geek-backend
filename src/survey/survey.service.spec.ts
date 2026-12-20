@@ -35,6 +35,7 @@ describe('SurveyService', () => {
       },
       section: { create: jest.fn() },
       question: { create: jest.fn() },
+      surveySubmission: { findUnique: jest.fn() },
       $transaction: jest.fn((cb: any) => cb(prisma)),
     };
 
@@ -268,6 +269,75 @@ describe('SurveyService', () => {
       expect(updated.status).toBe(SurveyStatus.PUBLISHED);
       expect(sendEmail).not.toHaveBeenCalled();
       expect(notificationService.broadcast).not.toHaveBeenCalled();
+    });
+
+    it('allows enabling and disabling requireAuth (limit 1 response per user) on a free survey', async () => {
+      prisma.survey.findUnique.mockResolvedValue({
+        id: 10,
+        slug: 'free-poll',
+        status: SurveyStatus.PUBLISHED,
+        isFree: true,
+        requireAuth: false,
+        surveyInterests: [],
+      });
+      prisma.survey.update.mockResolvedValue({
+        id: 10,
+        title: 'Free Poll',
+        status: SurveyStatus.PUBLISHED,
+        isFree: true,
+        requireAuth: true,
+        user: { id: 1, email: 'creator@example.com' },
+        reviewer: null,
+        surveyInterests: [],
+      });
+
+      const updated = await service.update('10', { requireAuth: true }, 1);
+
+      expect(updated.requireAuth).toBe(true);
+      expect(prisma.survey.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ requireAuth: true }),
+        }),
+      );
+    });
+
+    it('returns hasSubmitted=true when signed-in user already submitted a requireAuth survey', async () => {
+      prisma.survey.findFirst.mockResolvedValue({
+        id: 10,
+        slug: 'limited-free',
+        status: SurveyStatus.PUBLISHED,
+        isFree: true,
+        requireAuth: true,
+        endDate: null,
+        user: { id: 1, email: 'creator@example.com' },
+        sections: [],
+      });
+      prisma.surveySubmission.findUnique.mockResolvedValue({ id: 99 });
+
+      const result = await service.findOne('limited-free', { sub: 42 });
+
+      expect(result.hasSubmitted).toBe(true);
+      expect(prisma.surveySubmission.findUnique).toHaveBeenCalledWith({
+        where: { userId_surveyId: { userId: 42, surveyId: 10 } },
+        select: { id: true },
+      });
+    });
+
+    it('rejects unauthenticated guests when a free survey has requireAuth=true', async () => {
+      prisma.survey.findFirst.mockResolvedValue({
+        id: 10,
+        slug: 'limited-free',
+        status: SurveyStatus.PUBLISHED,
+        isFree: true,
+        requireAuth: true,
+        endDate: null,
+        user: { id: 1, email: 'creator@example.com' },
+        sections: [],
+      });
+
+      await expect(service.findOne('limited-free', null)).rejects.toThrow(
+        UnauthorizedException,
+      );
     });
   });
 });

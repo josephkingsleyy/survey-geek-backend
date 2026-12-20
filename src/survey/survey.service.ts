@@ -602,11 +602,27 @@ export class SurveyService {
       survey.status === SurveyStatus.PAUSED ||
       survey.status === SurveyStatus.COMPLETED;
 
+    const currentUserId = user?.userId || user?.sub || user?.id;
+    let hasSubmitted = false;
+    if (currentUserId && survey.requireAuth && this.prisma.surveySubmission) {
+      const existingSubmission = await this.prisma.surveySubmission.findUnique({
+        where: {
+          userId_surveyId: {
+            userId: Number(currentUserId),
+            surveyId: survey.id,
+          },
+        },
+        select: { id: true },
+      });
+      hasSubmitted = Boolean(existingSubmission);
+    }
+
     return {
       ...survey,
       user: user ? survey.user : undefined,
       isExpired,
       isClosed,
+      hasSubmitted,
     };
   }
   // survey.service.ts
@@ -1144,7 +1160,13 @@ export class SurveyService {
       if (existingSurvey.isFree) {
         surveyData.status = requestedStatus;
         surveyData.isFree = true;
-        surveyData.requireAuth = false;
+        if (typeof updateSurveyDto.requireAuth === 'boolean') {
+          surveyData.requireAuth = updateSurveyDto.requireAuth;
+        } else {
+          delete surveyData.requireAuth;
+        }
+      } else if (updateSurveyDto.requireAuth === false) {
+        surveyData.requireAuth = true;
       }
 
       const statusChanged =

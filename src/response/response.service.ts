@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   HttpException,
   Injectable,
@@ -32,6 +33,27 @@ export class ResponseService {
       return null;
     }
     return raw;
+  }
+
+  private async ensureNotAlreadySubmitted(
+    surveyId: number,
+    userId: number,
+    survey: { requireAuth?: boolean },
+  ) {
+    if (!survey.requireAuth || !this.prisma.surveySubmission) return;
+
+    const existingSubmission = await this.prisma.surveySubmission.findUnique({
+      where: {
+        userId_surveyId: { userId, surveyId },
+      },
+      select: { id: true },
+    });
+
+    if (existingSubmission) {
+      throw new ConflictException(
+        'You have already submitted a response to this survey',
+      );
+    }
   }
 
   async create(
@@ -89,6 +111,10 @@ export class ResponseService {
         throw new BadRequestException(
           'This survey is no longer accepting responses',
         );
+      }
+
+      if (isAuthenticated) {
+        await this.ensureNotAlreadySubmitted(survey.id, userId!, survey);
       }
 
       const guestSessionId = isAuthenticated
@@ -421,6 +447,11 @@ export class ResponseService {
       if (existing.userId !== userId) {
         throw new ForbiddenException('You cannot modify another user’s response');
       }
+      await this.ensureNotAlreadySubmitted(
+        existing.surveyId,
+        userId,
+        existing.survey ?? {},
+      );
       return existing;
     }
 
@@ -497,6 +528,70 @@ export class ResponseService {
       if (error instanceof HttpException) throw error;
       throw new InternalServerErrorException(
         `Failed to delete response: ${error.message}`,
+      );
+    }
+  }
+
+  async submitSurvey(surveyId: number, userId: number) {
+    try {
+      const survey = await this.prisma.survey.findUnique({
+        where: { id: surveyId },
+        select: {
+          id: true,
+          status: true,
+          isFree: true,
+          requireAuth: true,
+          endDate: true,
+        },
+      });
+
+      if (!survey) {
+        throw new NotFoundException('Survey not found');
+      }
+
+      if (
+        survey.status === SurveyStatus.PAUSED ||
+        survey.status === SurveyStatus.COMPLETED
+      ) {
+        throw new BadRequestException(
+          'This survey is no longer accepting responses',
+        );
+      }
+
+      if (survey.endDate && new Date(survey.endDate).getTime() < Date.now()) {
+        throw new BadRequestException(
+          'This survey is no longer accepting responses',
+        );
+      }
+
+      await this.ensureNotAlreadySubmitted(survey.id, userId, survey);
+
+      const submission = await this.prisma.surveySubmission.upsert({
+        where: {
+          userId_surveyId: {
+            userId,
+            surveyId: survey.id,
+          },
+        },
+        update: {
+          submittedAt: new Date(),
+        },
+        create: {
+          userId,
+          surveyId: survey.id,
+        },
+      });
+
+      return {
+        status: 'success',
+        message: 'Survey submitted successfully.',
+        hasSubmitted: true,
+        submittedAt: submission.submittedAt,
+      };
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      throw new InternalServerErrorException(
+        'Failed to finalize survey submission: ' + error.message,
       );
     }
   }
