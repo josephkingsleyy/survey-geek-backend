@@ -68,6 +68,15 @@ export class ResponseService {
 
       const isAuthenticated = userId != null;
 
+      if (
+        survey.status === SurveyStatus.PAUSED ||
+        survey.status === SurveyStatus.COMPLETED
+      ) {
+        throw new BadRequestException(
+          'This survey is no longer accepting responses',
+        );
+      }
+
       if (!isAuthenticated) {
         if (survey.requireAuth || survey.status !== SurveyStatus.PUBLISHED) {
           throw new UnauthorizedException(
@@ -309,19 +318,46 @@ export class ResponseService {
     });
   }
 
-  async findMySurvey(surveyId: number, userId?: number) {
+  async findMySurvey(
+    surveyId: number,
+    userId?: number | null,
+    headerGuestSessionId?: string,
+  ) {
     try {
+      const isAuthenticated = userId != null;
+      let guestSessionId: string | null = null;
+
+      if (!isAuthenticated) {
+        const survey = await this.prisma.survey.findUnique({
+          where: { id: surveyId },
+          select: { id: true, requireAuth: true },
+        });
+        if (!survey) {
+          throw new NotFoundException('Survey not found');
+        }
+        if (survey.requireAuth) {
+          throw new UnauthorizedException('Authentication required');
+        }
+
+        guestSessionId = this.resolveGuestSessionId(
+          undefined,
+          headerGuestSessionId,
+        );
+        if (!guestSessionId) {
+          return {
+            status: 'success',
+            message: `No guest responses found for survey ${surveyId}.`,
+            data: [],
+          };
+        }
+      }
+
       const responses = await this.prisma.response.findMany({
         where: {
-          question: {
-            section: {
-              surveyId: surveyId,
-            },
-          },
-          ...(userId && { userId }),
+          surveyId,
+          ...(isAuthenticated ? { userId: userId! } : { guestSessionId: guestSessionId! }),
         },
         include: {
-          user: true,
           question: {
             include: {
               section: true,
@@ -330,9 +366,9 @@ export class ResponseService {
         },
       });
 
-      const message = userId
+      const message = isAuthenticated
         ? `Responses for survey ${surveyId} submitted by user ${userId} fetched successfully.`
-        : `All responses for survey ${surveyId} fetched successfully.`;
+        : `Guest responses for survey ${surveyId} fetched successfully.`;
 
       return {
         status: 'success',
@@ -340,6 +376,7 @@ export class ResponseService {
         data: responses,
       };
     } catch (error) {
+      if (error instanceof HttpException) throw error;
       throw new InternalServerErrorException(
         'Failed to fetch responses: ' + error.message,
       );

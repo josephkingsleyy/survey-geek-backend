@@ -20,7 +20,7 @@ describe('ResponseService', () => {
     jest.clearAllMocks();
 
     prisma = {
-      survey: { findFirst: jest.fn() },
+      survey: { findFirst: jest.fn(), findUnique: jest.fn() },
       response: {
         upsert: jest.fn(),
         findMany: jest.fn(),
@@ -177,5 +177,49 @@ describe('ResponseService', () => {
     await expect(
       service.update(50, { answerText: 'Tampered' }, undefined, 'guest-other'),
     ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('rejects submissions when a free survey is paused', async () => {
+    prisma.survey.findFirst.mockResolvedValue({
+      id: 10,
+      userId: 1,
+      title: 'Paused Poll',
+      status: SurveyStatus.PAUSED,
+      isFree: true,
+      requireAuth: false,
+      endDate: null,
+      sections: [],
+    });
+
+    await expect(
+      service.create(
+        { slug: 'paused-poll', questionId: 101, answerText: 'Late answer', guestSessionId: 'guest-1' },
+        undefined,
+      ),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('hydrates guest responses for a public free survey via x-guest-session-id', async () => {
+    prisma.survey.findUnique.mockResolvedValue({ id: 10, requireAuth: false });
+    prisma.response.findMany.mockResolvedValue([
+      { id: 50, surveyId: 10, questionId: 101, guestSessionId: 'guest-1', answerText: 'Saved' },
+    ]);
+
+    const result = await service.findMySurvey(10, undefined, 'guest-1');
+
+    expect(prisma.response.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { surveyId: 10, guestSessionId: 'guest-1' },
+      }),
+    );
+    expect(result.data).toHaveLength(1);
+  });
+
+  it('rejects unauthenticated findMySurvey on paid surveys requiring auth', async () => {
+    prisma.survey.findUnique.mockResolvedValue({ id: 11, requireAuth: true });
+
+    await expect(service.findMySurvey(11, undefined, 'guest-1')).rejects.toThrow(
+      UnauthorizedException,
+    );
   });
 });

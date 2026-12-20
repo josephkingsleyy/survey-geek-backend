@@ -88,12 +88,14 @@ export class ResponseController {
 
   @ApiOperation({ summary: 'Get my submitted responses for a specific survey' })
   @ApiParam({ name: 'surveyId', description: 'Survey ID' })
+  @OptionalAuth()
   @Get('my-survey/:surveyId')
   async findMySurvey(
     @Param('surveyId', ParseIntPipe) surveyId: number,
-    @CurrentUser('sub') sub: number,
+    @CurrentUser('sub') sub: number | undefined,
+    @Headers('x-guest-session-id') guestSessionHeader?: string,
   ) {
-    return this.responseService.findMySurvey(surveyId, sub);
+    return this.responseService.findMySurvey(surveyId, sub, guestSessionHeader);
   }
 
   @ApiOperation({ summary: 'Get a single response by ID' })

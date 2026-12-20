@@ -220,5 +220,54 @@ describe('SurveyService', () => {
       );
       expect(notificationService.broadcast).not.toHaveBeenCalled();
     });
+
+    it('returns isClosed=true for guests opening a paused free survey instead of 401', async () => {
+      prisma.survey.findFirst.mockResolvedValue({
+        id: 10,
+        slug: 'paused-free',
+        status: SurveyStatus.PAUSED,
+        isFree: true,
+        requireAuth: false,
+        endDate: null,
+        user: { id: 1, email: 'creator@example.com' },
+        sections: [],
+      });
+
+      const result = await service.findOne('paused-free', null);
+
+      expect(result.isClosed).toBe(true);
+      expect(result.user).toBeUndefined();
+    });
+
+    it('does not re-send the published email when resuming a paused free survey', async () => {
+      prisma.survey.findUnique.mockResolvedValue({
+        id: 10,
+        slug: 'paused-free',
+        status: SurveyStatus.PAUSED,
+        isFree: true,
+        requireAuth: false,
+        surveyInterests: [],
+      });
+      prisma.survey.update.mockResolvedValue({
+        id: 10,
+        title: 'Open Poll',
+        status: SurveyStatus.PUBLISHED,
+        isFree: true,
+        requireAuth: false,
+        user: { id: 1, email: 'creator@example.com' },
+        reviewer: null,
+        surveyInterests: [],
+      });
+
+      const updated = await service.update(
+        '10',
+        { status: SurveyStatus.PUBLISHED },
+        1,
+      );
+
+      expect(updated.status).toBe(SurveyStatus.PUBLISHED);
+      expect(sendEmail).not.toHaveBeenCalled();
+      expect(notificationService.broadcast).not.toHaveBeenCalled();
+    });
   });
 });

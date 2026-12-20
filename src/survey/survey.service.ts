@@ -583,10 +583,13 @@ export class SurveyService {
       throw new NotFoundException(`Survey with slug ${slug} not found`);
     }
 
-    const isPublicPublished =
-      !survey.requireAuth && survey.status === SurveyStatus.PUBLISHED;
+    const isPublicAccessible =
+      !survey.requireAuth &&
+      (survey.status === SurveyStatus.PUBLISHED ||
+        survey.status === SurveyStatus.PAUSED ||
+        survey.status === SurveyStatus.COMPLETED);
 
-    if (!isPublicPublished && !user) {
+    if (!isPublicAccessible && !user) {
       throw new UnauthorizedException(
         'Authentication required to access this survey',
       );
@@ -595,11 +598,15 @@ export class SurveyService {
     const isExpired = Boolean(
       survey.endDate && new Date(survey.endDate).getTime() < Date.now(),
     );
+    const isClosed =
+      survey.status === SurveyStatus.PAUSED ||
+      survey.status === SurveyStatus.COMPLETED;
 
     return {
       ...survey,
       user: user ? survey.user : undefined,
       isExpired,
+      isClosed,
     };
   }
   // survey.service.ts
@@ -1248,7 +1255,10 @@ export class SurveyService {
       // PUBLISHED: Notify owner and target audience
       // ==========================================
       if (isPublishing) {
-        if (updatedSurvey.user?.email) {
+        const isResumingFromPause =
+          existingSurvey.status === SurveyStatus.PAUSED;
+
+        if (updatedSurvey.user?.email && !isResumingFromPause) {
           sendEmail({
             to: updatedSurvey.user.email,
             subject: 'Survey Published',
