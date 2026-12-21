@@ -339,5 +339,39 @@ describe('SurveyService', () => {
         UnauthorizedException,
       );
     });
+
+    it('returns lightweight public metadata via getPublicMetadata for published surveys without exposing questions', async () => {
+      prisma.survey.findFirst.mockResolvedValue({
+        title: 'Customer Satisfaction',
+        description: 'Tell us how we did',
+        status: SurveyStatus.PUBLISHED,
+        isFree: false,
+        requireAuth: true,
+      });
+
+      const meta = await service.getPublicMetadata('customer-sat');
+
+      expect(meta).toEqual({
+        title: 'Customer Satisfaction',
+        description: 'Tell us how we did',
+        status: SurveyStatus.PUBLISHED,
+        isFree: false,
+        requireAuth: true,
+      });
+      expect(prisma.survey.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            slug: 'customer-sat',
+            status: {
+              in: [
+                SurveyStatus.PUBLISHED,
+                SurveyStatus.PAUSED,
+                SurveyStatus.COMPLETED,
+              ],
+            },
+          },
+        }),
+      );
+    });
   });
 });

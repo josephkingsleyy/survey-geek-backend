@@ -138,6 +138,19 @@ export class SurveyController {
     }
   }
 
+  @ApiOperation({ summary: 'Get lightweight public link-preview metadata for a survey by slug' })
+  @ApiParam({ name: 'slug', description: 'Survey unique slug' })
+  @OptionalAuth()
+  @Get('meta/:slug')
+  async getPublicMetadata(@Param('slug') slug: string) {
+    try {
+      return await this.surveyService.getPublicMetadata(slug);
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      throw new HttpException(err.message, HttpStatus.NOT_FOUND);
+    }
+  }
+
   @ApiOperation({ summary: 'Get survey by slug' })
   @ApiParam({ name: 'slug', description: 'Survey unique slug' })
   @OptionalAuth()

@@ -557,6 +557,31 @@ export class SurveyService {
     };
   }
 
+  // 🔹 Get lightweight public metadata for link previews (Open Graph / Twitter Cards)
+  async getPublicMetadata(slug: string) {
+    const survey = await this.prisma.survey.findFirst({
+      where: {
+        slug,
+        status: {
+          in: [SurveyStatus.PUBLISHED, SurveyStatus.PAUSED, SurveyStatus.COMPLETED],
+        },
+      },
+      select: {
+        title: true,
+        description: true,
+        status: true,
+        isFree: true,
+        requireAuth: true,
+      },
+    });
+
+    if (!survey) {
+      throw new NotFoundException(`Survey with slug ${slug} not found`);
+    }
+
+    return survey;
+  }
+
   // 🔹 Get one survey
   async findOne(slug: string, user?: any) {
     const survey = await this.prisma.survey.findFirst({
