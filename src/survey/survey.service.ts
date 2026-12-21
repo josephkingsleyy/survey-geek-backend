@@ -1,4 +1,4 @@
-import { randomUUID } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import {
   BadRequestException,
   HttpException,
@@ -106,8 +106,7 @@ export class SurveyService {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new NotFoundException('User not found');
 
-    const charset = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-    const slug = Array.from({ length: 12 }, () => charset.charAt(Math.floor(Math.random() * charset.length))).join('');
+    const slug = randomBytes(9).toString('base64url');
 
     const calculatedPrice = isFree ? 0 : this.pricingService.calculatePrice(createSurveyDto);
     const pointCalculation = isFree
@@ -559,6 +558,10 @@ export class SurveyService {
 
   // 🔹 Get lightweight public metadata for link previews (Open Graph / Twitter Cards)
   async getPublicMetadata(slug: string) {
+    if (!slug || !/^[A-Za-z0-9_-]{1,64}$/.test(slug)) {
+      throw new NotFoundException(`Survey with slug ${slug} not found`);
+    }
+
     const survey = await this.prisma.survey.findFirst({
       where: {
         slug,
@@ -569,9 +572,6 @@ export class SurveyService {
       select: {
         title: true,
         description: true,
-        status: true,
-        isFree: true,
-        requireAuth: true,
       },
     });
 

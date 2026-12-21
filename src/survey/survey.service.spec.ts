@@ -340,13 +340,10 @@ describe('SurveyService', () => {
       );
     });
 
-    it('returns lightweight public metadata via getPublicMetadata for published surveys without exposing questions', async () => {
+    it('returns only title and description via getPublicMetadata for published surveys without exposing internal flags or questions', async () => {
       prisma.survey.findFirst.mockResolvedValue({
         title: 'Customer Satisfaction',
         description: 'Tell us how we did',
-        status: SurveyStatus.PUBLISHED,
-        isFree: false,
-        requireAuth: true,
       });
 
       const meta = await service.getPublicMetadata('customer-sat');
@@ -354,9 +351,6 @@ describe('SurveyService', () => {
       expect(meta).toEqual({
         title: 'Customer Satisfaction',
         description: 'Tell us how we did',
-        status: SurveyStatus.PUBLISHED,
-        isFree: false,
-        requireAuth: true,
       });
       expect(prisma.survey.findFirst).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -369,6 +363,10 @@ describe('SurveyService', () => {
                 SurveyStatus.COMPLETED,
               ],
             },
+          },
+          select: {
+            title: true,
+            description: true,
           },
         }),
       );
