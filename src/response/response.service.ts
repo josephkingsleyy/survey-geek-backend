@@ -15,6 +15,12 @@ import { UpdateResponseDto } from './dto/update-response.dto';
 import { NotificationService } from 'src/notification/notification.service';
 import { SurveyPointService } from 'src/survey/survey-point.service';
 import { Limit } from 'src/common/utils/app';
+import {
+  buildSafeExportFilename,
+  ExportFormat,
+  generateCsvBuffer,
+  generateXlsxBuffer,
+} from './response-export.util';
 
 @Injectable()
 export class ResponseService {
@@ -592,6 +598,79 @@ export class ResponseService {
       if (error instanceof HttpException) throw error;
       throw new InternalServerErrorException(
         'Failed to finalize survey submission: ' + error.message,
+      );
+    }
+  }
+
+  async exportSurveyResponses(
+    surveyId: number,
+    format: string = 'csv',
+    userId?: number,
+    userRole?: string,
+  ): Promise<{ buffer: Buffer; filename: string; contentType: string }> {
+    try {
+      const normalizedFormat: ExportFormat =
+        String(format || 'csv').toLowerCase() === 'xlsx' ? 'xlsx' : 'csv';
+
+      const survey = await this.prisma.survey.findUnique({
+        where: { id: surveyId },
+        include: {
+          sections: {
+            orderBy: { order: 'asc' },
+            include: {
+              questions: {
+                orderBy: { order: 'asc' },
+                include: {
+                  matrix: true,
+                },
+              },
+            },
+          },
+          responses: {
+            orderBy: { createdAt: 'asc' },
+          },
+          submissions: {
+            select: {
+              userId: true,
+              submittedAt: true,
+            },
+          },
+        },
+      });
+
+      if (!survey) {
+        throw new NotFoundException('Survey not found');
+      }
+
+      const isAdmin = String(userRole || '').toLowerCase() === 'admin';
+      if (!isAdmin && survey.userId !== userId) {
+        throw new ForbiddenException(
+          'Only the survey owner or an admin can export survey responses',
+        );
+      }
+
+      const filename = buildSafeExportFilename(survey.slug, normalizedFormat);
+
+      if (normalizedFormat === 'xlsx') {
+        const buffer = await generateXlsxBuffer(survey as any);
+        return {
+          buffer,
+          filename,
+          contentType:
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        };
+      }
+
+      const buffer = generateCsvBuffer(survey as any);
+      return {
+        buffer,
+        filename,
+        contentType: 'text/csv; charset=utf-8',
+      };
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      throw new InternalServerErrorException(
+        'Failed to export survey responses: ' + error.message,
       );
     }
   }

@@ -11,7 +11,9 @@ import {
   Query,
   UseGuards,
   Headers,
+  Res,
 } from '@nestjs/common';
+import type { Response as ExpressResponse } from 'express';
 import { ResponseService } from './response.service';
 import { CreateResponseDto } from './dto/create-response.dto';
 import { UpdateResponseDto } from './dto/update-response.dto';
@@ -77,6 +79,35 @@ export class ResponseController {
   @Get('question/:questionId')
   async findByQuestion(@Param('questionId', ParseIntPipe) questionId: number) {
     return this.responseService.findByQuestion(questionId);
+  }
+
+  @ApiOperation({
+    summary: 'Export anonymized survey responses as CSV or Excel (.xlsx)',
+    description:
+      'Exports 1 row per anonymized respondent with all question answers. Accessible only by the survey owner or an Admin.',
+  })
+  @ApiParam({ name: 'surveyId', description: 'Survey ID' })
+  @Get('survey/:surveyId/export')
+  async exportBySurvey(
+    @Param('surveyId', ParseIntPipe) surveyId: number,
+    @Query('format') format: string = 'csv',
+    @CurrentUser() user: any,
+    @Res() res: ExpressResponse,
+  ) {
+    const userId = user?.sub ?? user?.userId ?? user?.id;
+    const { buffer, filename, contentType } =
+      await this.responseService.exportSurveyResponses(
+        surveyId,
+        format,
+        userId,
+        user?.role,
+      );
+
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(buffer);
   }
 
   @ApiOperation({ summary: 'Get all responses for a specific survey' })

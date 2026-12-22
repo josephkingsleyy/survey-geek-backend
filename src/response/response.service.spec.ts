@@ -5,7 +5,8 @@ import {
   ForbiddenException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { SurveyStatus } from '@prisma/client';
+import { SurveyStatus, QuestionType } from '@prisma/client';
+import * as ExcelJS from 'exceljs';
 import { ResponseService } from './response.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { NotificationService } from 'src/notification/notification.service';
@@ -267,5 +268,152 @@ describe('ResponseService', () => {
     await expect(
       service.create({ slug: 'limited-free', questionId: 101, answerText: 'Again' }, 42),
     ).rejects.toThrow(ConflictException);
+  });
+
+  describe('exportSurveyResponses', () => {
+    const mockSurveyForExport = {
+      id: 10,
+      userId: 1,
+      title: 'Customer Feedback',
+      description: 'Annual survey',
+      slug: 'customer-feedback',
+      status: SurveyStatus.PUBLISHED,
+      isFree: true,
+      requireAuth: false,
+      sections: [
+        {
+          id: 1,
+          title: 'Personal Info & Feedback',
+          order: 1,
+          questions: [
+            { id: 101, text: 'Your Full Name', type: QuestionType.TEXT, order: 1 },
+            { id: 102, text: 'Satisfaction', type: QuestionType.RATING, order: 2 },
+            {
+              id: 103,
+              text: 'Preferences',
+              type: QuestionType.LIKERT,
+              order: 3,
+              statements: ['I love to travel', 'FCT is bigger than Lagos'],
+            },
+            {
+              id: 104,
+              text: 'Breakdown',
+              type: QuestionType.MATRIX,
+              order: 4,
+              matrix: { operator: 'add', rows: ['Males'], cols: ['Below 30', 'Above 30'] },
+            },
+            { id: 105, text: 'Rank priorities', type: QuestionType.RANKING, order: 5 },
+          ],
+        },
+      ],
+      responses: [
+        {
+          id: 1,
+          userId: 99,
+          guestSessionId: null,
+          questionId: 101,
+          answerText: '=HYPERLINK("http://evil.test")',
+          createdAt: new Date('2026-12-20T10:00:00Z'),
+          updatedAt: new Date('2026-12-20T10:00:00Z'),
+        },
+        {
+          id: 2,
+          userId: 99,
+          guestSessionId: null,
+          questionId: 102,
+          rating: 5,
+          createdAt: new Date('2026-12-20T10:01:00Z'),
+          updatedAt: new Date('2026-12-20T10:01:00Z'),
+        },
+        {
+          id: 3,
+          userId: 99,
+          guestSessionId: null,
+          questionId: 103,
+          matrixAnswer: { 'I love to travel': 'Yes', 'FCT is bigger than Lagos': 'No' },
+          createdAt: new Date('2026-12-20T10:02:00Z'),
+          updatedAt: new Date('2026-12-20T10:02:00Z'),
+        },
+        {
+          id: 4,
+          userId: 99,
+          guestSessionId: null,
+          questionId: 104,
+          matrixAnswer: { 'Males:Below 30': 4, 'Males:Above 30': 6 },
+          createdAt: new Date('2026-12-20T10:03:00Z'),
+          updatedAt: new Date('2026-12-20T10:03:00Z'),
+        },
+        {
+          id: 5,
+          userId: 99,
+          guestSessionId: null,
+          questionId: 105,
+          matrixAnswer: { Speed: '2', Quality: '1' },
+          createdAt: new Date('2026-12-20T10:04:00Z'),
+          updatedAt: new Date('2026-12-20T10:04:00Z'),
+        },
+        {
+          id: 6,
+          userId: null,
+          guestSessionId: 'secret-guest-uuid-xyz',
+          questionId: 101,
+          answerText: 'Ada Lovelace',
+          createdAt: new Date('2026-12-20T11:00:00Z'),
+          updatedAt: new Date('2026-12-20T11:00:00Z'),
+        },
+      ],
+      submissions: [{ userId: 99, submittedAt: new Date('2026-12-20T10:05:00Z') }],
+    };
+
+    it('rejects export by non-owner non-admin users', async () => {
+      prisma.survey.findUnique.mockResolvedValue(mockSurveyForExport);
+
+      await expect(
+        service.exportSurveyResponses(10, 'csv', 777, 'user'),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('exports anonymized CSV with UTF-8 BOM, formula protection, Likert/Matrix expansion, and personal-info question answers', async () => {
+      prisma.survey.findUnique.mockResolvedValue(mockSurveyForExport);
+
+      const result = await service.exportSurveyResponses(10, 'csv', 1, 'user');
+      expect(result.filename).toBe('customer-feedback-responses.csv');
+      expect(result.contentType).toBe('text/csv; charset=utf-8');
+
+      const csv = result.buffer.toString('utf8');
+      expect(csv.startsWith('\uFEFF')).toBe(true);
+      expect(csv).toContain('Respondent #1');
+      expect(csv).toContain('Respondent #2');
+      // Account / session identifiers must never leak
+      expect(csv).not.toContain('secret-guest-uuid-xyz');
+      // Formula injection neutralized
+      expect(csv).toContain("'=HYPERLINK(");
+      // Personal info asked explicitly as a question IS exported
+      expect(csv).toContain('Ada Lovelace');
+      // Likert sub-columns, Matrix computed result (4+6=10), and Ranking order
+      expect(csv).toContain('Q3. Preferences — I love to travel');
+      expect(csv).toContain('Q4. Breakdown — Males [Result]');
+      expect(csv).toContain(',4,6,10,');
+      expect(csv).toContain('1. Quality; 2. Speed');
+    });
+
+    it('exports a valid multi-sheet Excel (.xlsx) workbook for owner or admin', async () => {
+      prisma.survey.findUnique.mockResolvedValue(mockSurveyForExport);
+
+      const result = await service.exportSurveyResponses(10, 'xlsx', 555, 'Admin');
+      expect(result.filename).toBe('customer-feedback-responses.xlsx');
+      expect(result.contentType).toContain('spreadsheetml.sheet');
+
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(result.buffer as any);
+
+      const responsesSheet = wb.getWorksheet('Responses');
+      const summarySheet = wb.getWorksheet('Summary');
+      expect(responsesSheet).toBeDefined();
+      expect(summarySheet).toBeDefined();
+      expect(responsesSheet?.rowCount).toBe(3); // header + 2 anonymized respondents
+      expect(responsesSheet?.getRow(2).getCell(2).value).toBe('Respondent #1');
+      expect(responsesSheet?.getRow(3).getCell(2).value).toBe('Respondent #2');
+    });
   });
 });
