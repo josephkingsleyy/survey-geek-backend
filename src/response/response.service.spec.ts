@@ -270,6 +270,51 @@ describe('ResponseService', () => {
     ).rejects.toThrow(ConflictException);
   });
 
+  it('stores signed-in repeat submissions on open free surveys under guestSessionId so previous answers are not overwritten', async () => {
+    const now = new Date();
+    prisma.survey.findFirst.mockResolvedValue({
+      id: 10,
+      userId: 1,
+      title: 'Open Free Poll',
+      status: SurveyStatus.PUBLISHED,
+      isFree: true,
+      requireAuth: false,
+      calculatedPoints: 0,
+      endDate: null,
+      sections: [{ questions: [{ id: 101, required: true }] }],
+    });
+    prisma.response.upsert.mockResolvedValue({
+      id: 99,
+      questionId: 101,
+      guestSessionId: 'repeat-session-123',
+      userId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    prisma.response.findMany.mockResolvedValue([{ questionId: 101 }]);
+
+    await service.create(
+      {
+        slug: 'open-free-poll',
+        questionId: 101,
+        answerText: 'Second submission',
+        guestSessionId: 'repeat-session-123',
+      },
+      42,
+    );
+
+    expect(prisma.response.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          guestSessionId_questionId: {
+            guestSessionId: 'repeat-session-123',
+            questionId: 101,
+          },
+        },
+      }),
+    );
+  });
+
   describe('exportSurveyResponses', () => {
     const mockSurveyForExport = {
       id: 10,

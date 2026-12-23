@@ -123,11 +123,18 @@ export class ResponseService {
         await this.ensureNotAlreadySubmitted(survey.id, userId!, survey);
       }
 
-      const guestSessionId = isAuthenticated
-        ? null
-        : this.resolveGuestSessionId(dto.guestSessionId, headerGuestSessionId);
+      const requestedGuestSessionId = this.resolveGuestSessionId(
+        dto.guestSessionId,
+        headerGuestSessionId,
+      );
+      const useSessionKey =
+        !isAuthenticated ||
+        (survey.isFree &&
+          !survey.requireAuth &&
+          Boolean(requestedGuestSessionId));
+      const guestSessionId = useSessionKey ? requestedGuestSessionId : null;
 
-      if (!isAuthenticated && !guestSessionId) {
+      if (useSessionKey && !guestSessionId) {
         throw new BadRequestException(
           'A valid guestSessionId is required for anonymous responses',
         );
@@ -160,7 +167,7 @@ export class ResponseService {
         question: { connect: { id: dto.questionId } },
       };
 
-      const response = isAuthenticated
+      const response = !useSessionKey
         ? await this.prisma.response.upsert({
             where: {
               userId_questionId: {
@@ -211,7 +218,7 @@ export class ResponseService {
       const requiredQuestions = allQuestions.filter((q) => q.required);
 
       const respondentResponses = await this.prisma.response.findMany({
-        where: isAuthenticated
+        where: !useSessionKey
           ? { userId: userId!, surveyId: survey.id }
           : { guestSessionId: guestSessionId!, surveyId: survey.id },
         select: { questionId: true },
