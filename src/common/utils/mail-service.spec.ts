@@ -77,4 +77,26 @@ describe('mail-service & base email templates', () => {
     expect(html).toContain('... Where Data Meets Precision!');
     expect(html).toContain('#000034');
   });
+
+  it('omits replyTo when it matches the recipient address and fails fast on SMTP error', async () => {
+    await sendEmail({
+      to: 'user@example.com',
+      replyTo: 'USER@example.com',
+      subject: 'Self Reply-To Check',
+      text: 'Hello there.',
+    });
+
+    expect(sendMailMock).toHaveBeenCalledTimes(1);
+    expect(sendMailMock.mock.calls[0][0].replyTo).toBeUndefined();
+
+    sendMailMock.mockRejectedValueOnce(new Error('Unexpected socket close'));
+    await expect(
+      sendEmail({
+        to: 'user@example.com',
+        subject: 'Fail Fast Check',
+        text: 'Should not retry silently.',
+      }),
+    ).rejects.toThrow('Unexpected socket close');
+    expect(sendMailMock).toHaveBeenCalledTimes(2);
+  });
 });

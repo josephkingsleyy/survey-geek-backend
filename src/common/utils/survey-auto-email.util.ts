@@ -128,7 +128,7 @@ export const buildSurveyAutoEmail = ({
     .replace(/[\r\n]+/g, ' ')
     .trim();
   const finalSubject = isTest
-    ? `[Test] ${interpolatedSubject}`
+    ? `Preview: ${interpolatedSubject}`
     : interpolatedSubject;
 
   const rawBody = (body || '').trim() || DEFAULT_AUTO_EMAIL_BODY;
@@ -146,16 +146,16 @@ export const buildSurveyAutoEmail = ({
         }
       : undefined;
 
+  // Only set Reply-To when explicitly configured by the creator; auto-setting a personal
+  // @gmail.com Reply-To on a custom-domain From address triggers MailChannels [CS] blocks.
   const resolvedReplyTo = isValidEmailAddress(replyTo)
     ? replyTo.trim()
-    : isValidEmailAddress(creatorEmail)
-      ? creatorEmail.trim()
-      : undefined;
+    : undefined;
 
   const note: EmailNote | undefined = isTest
     ? {
-        label: 'Test Preview',
-        text: 'This is a test preview of your automated confirmation email. Respondents will receive this email automatically after submitting your survey.',
+        label: 'Preview',
+        text: 'This is a preview of your automated confirmation email. Respondents will receive this message automatically after submitting your survey.',
       }
     : undefined;
 

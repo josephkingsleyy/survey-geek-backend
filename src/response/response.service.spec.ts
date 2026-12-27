@@ -502,7 +502,7 @@ describe('ResponseService', () => {
           to: 'guest.user@example.com',
           subject: 'Thanks for Event Feedback',
           text: 'We received your feedback!',
-          replyTo: 'creator@example.com',
+          replyTo: undefined,
           cta: { label: 'Visit Site', url: 'https://example.com' },
         }),
       );

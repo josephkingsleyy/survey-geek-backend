@@ -49,7 +49,7 @@ describe('survey-auto-email.util', () => {
     ).toBe('Hi Ada, thanks for Customer Pulse!');
   });
 
-  it('builds automated confirmation email with defaults, CTA, Reply-To fallback, and test banner', () => {
+  it('builds automated confirmation email with defaults, CTA, omitted default Reply-To, and preview banner', () => {
     const built = buildSurveyAutoEmail({
       surveyTitle: 'Q4 Feedback',
       respondentName: 'Chidi',
@@ -60,7 +60,7 @@ describe('survey-auto-email.util', () => {
     });
 
     expect(built.subject).toBe(
-      `[Test] ${DEFAULT_AUTO_EMAIL_SUBJECT.replace('{{survey_title}}', 'Q4 Feedback')}`,
+      `Preview: ${DEFAULT_AUTO_EMAIL_SUBJECT.replace('{{survey_title}}', 'Q4 Feedback')}`,
     );
     expect(built.greeting).toBe('Hello Chidi,');
     expect(built.text).toBe(
@@ -70,8 +70,8 @@ describe('survey-auto-email.util', () => {
       label: 'Download Report',
       url: 'https://example.com/report',
     });
-    expect(built.replyTo).toBe('owner@example.com');
-    expect(built.note?.label).toBe('Test Preview');
+    expect(built.replyTo).toBeUndefined();
+    expect(built.note?.label).toBe('Preview');
     expect(built.footerNote).toContain('Q4 Feedback');
   });
 
