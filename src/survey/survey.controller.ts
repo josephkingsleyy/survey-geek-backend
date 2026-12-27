@@ -18,6 +18,7 @@ import { CreateSurveyDto } from './dto/create-survey.dto';
 import { BulkSurveyDto } from './dto/bulk-survey.dto';
 import {
   ReorderSectionsDto,
+  TestAutoEmailDto,
   UpdateSurveyDto,
 } from './dto/update-survey.dto';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
@@ -266,5 +267,19 @@ export class SurveyController {
   @Patch(':id/publish')
   publishSurvey(@Param('id') id: string, @CurrentUser('sub') userId: number) {
     return this.surveyService.publishSurvey(+id, userId);
+  }
+
+  @ApiOperation({
+    summary: 'Send a test preview of the survey automated confirmation email to the creator',
+  })
+  @ApiParam({ name: 'id', description: 'Survey ID or slug' })
+  @Post(':id/test-auto-email')
+  async sendTestAutoEmail(
+    @Param('id') id: string,
+    @Body() dto: TestAutoEmailDto,
+    @CurrentUser() user: any,
+  ) {
+    const userId = user?.sub ?? user?.userId ?? user?.id;
+    return this.surveyService.sendTestAutoEmail(id, userId, user?.role, dto);
   }
 }

@@ -348,4 +348,70 @@ export class UpdateSurveyDto {
   @IsOptional()
   @IsBoolean()
   requireAuth?: boolean;
+
+  @ApiPropertyOptional({ example: false })
+  @IsOptional()
+  @IsBoolean()
+  autoEmailEnabled?: boolean;
+
+  @ApiPropertyOptional({ example: 42, nullable: true })
+  @IsOptional()
+  autoEmailQuestionId?: number | null;
+
+  @ApiPropertyOptional({ example: 'Thank you for completing {{survey_title}}' })
+  @IsOptional()
+  @IsString()
+  autoEmailSubject?: string | null;
+
+  @ApiPropertyOptional({
+    example:
+      'Thank you for taking the time to complete {{survey_title}}. Your response has been recorded.',
+  })
+  @IsOptional()
+  @IsString()
+  autoEmailBody?: string | null;
+
+  @ApiPropertyOptional({ example: 'Visit our website' })
+  @IsOptional()
+  @IsString()
+  autoEmailCtaLabel?: string | null;
+
+  @ApiPropertyOptional({ example: 'https://example.com' })
+  @IsOptional()
+  @IsString()
+  autoEmailCtaUrl?: string | null;
+
+  @ApiPropertyOptional({ example: 'creator@example.com' })
+  @IsOptional()
+  @IsString()
+  autoEmailReplyTo?: string | null;
+}
+
+export class TestAutoEmailDto {
+  @ApiPropertyOptional({ example: 'Thank you for completing {{survey_title}}' })
+  @IsOptional()
+  @IsString()
+  autoEmailSubject?: string;
+
+  @ApiPropertyOptional({
+    example: 'Thank you for taking the time to complete {{survey_title}}.',
+  })
+  @IsOptional()
+  @IsString()
+  autoEmailBody?: string;
+
+  @ApiPropertyOptional({ example: 'Download Guide' })
+  @IsOptional()
+  @IsString()
+  autoEmailCtaLabel?: string;
+
+  @ApiPropertyOptional({ example: 'https://example.com/guide' })
+  @IsOptional()
+  @IsString()
+  autoEmailCtaUrl?: string;
+
+  @ApiPropertyOptional({ example: 'creator@example.com' })
+  @IsOptional()
+  @IsString()
+  autoEmailReplyTo?: string;
 }

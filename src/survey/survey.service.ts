@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'crypto';
 import {
   BadRequestException,
+  ForbiddenException,
   HttpException,
   HttpStatus,
   Injectable,
@@ -10,10 +11,15 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CreateSurveyDto } from './dto/create-survey.dto';
-import { UpdateSurveyDto } from './dto/update-survey.dto';
+import { TestAutoEmailDto, UpdateSurveyDto } from './dto/update-survey.dto';
 import { NotificationService } from 'src/notification/notification.service';
 import { Limit } from 'src/common/utils/app';
 import { sendEmail } from 'src/common/utils/mail-service';
+import {
+  buildSurveyAutoEmail,
+  isSafeHttpUrl,
+  isValidEmailAddress,
+} from 'src/common/utils/survey-auto-email.util';
 import { SurveyStatus } from '@prisma/client';
 import { PricingService } from './pricing.service';
 import { SurveyPointService } from './survey-point.service';
@@ -1194,6 +1200,67 @@ export class SurveyService {
         surveyData.requireAuth = true;
       }
 
+      // Sanitize & validate mail automation fields when provided
+      if (updateSurveyDto.autoEmailReplyTo !== undefined) {
+        const trimmedReplyTo = (updateSurveyDto.autoEmailReplyTo || '').trim();
+        if (trimmedReplyTo && !isValidEmailAddress(trimmedReplyTo)) {
+          throw new BadRequestException('Reply-To must be a valid email address.');
+        }
+        surveyData.autoEmailReplyTo = trimmedReplyTo || null;
+      }
+
+      if (updateSurveyDto.autoEmailCtaUrl !== undefined) {
+        const trimmedCtaUrl = (updateSurveyDto.autoEmailCtaUrl || '').trim();
+        if (trimmedCtaUrl && !isSafeHttpUrl(trimmedCtaUrl)) {
+          throw new BadRequestException(
+            'CTA URL must be a valid http:// or https:// link.',
+          );
+        }
+        surveyData.autoEmailCtaUrl = trimmedCtaUrl || null;
+      }
+
+      if (updateSurveyDto.autoEmailCtaLabel !== undefined) {
+        const trimmedLabel = (updateSurveyDto.autoEmailCtaLabel || '').trim();
+        surveyData.autoEmailCtaLabel = trimmedLabel || null;
+      }
+
+      if (updateSurveyDto.autoEmailSubject !== undefined) {
+        const trimmedSubject = (updateSurveyDto.autoEmailSubject || '').trim();
+        surveyData.autoEmailSubject = trimmedSubject || null;
+      }
+
+      if (updateSurveyDto.autoEmailBody !== undefined) {
+        const trimmedBody = (updateSurveyDto.autoEmailBody || '').trim();
+        surveyData.autoEmailBody = trimmedBody || null;
+      }
+
+      if (updateSurveyDto.autoEmailQuestionId !== undefined) {
+        if (
+          updateSurveyDto.autoEmailQuestionId === null ||
+          Number(updateSurveyDto.autoEmailQuestionId) <= 0
+        ) {
+          surveyData.autoEmailQuestionId = null;
+        } else {
+          const parsedQId = Number(updateSurveyDto.autoEmailQuestionId);
+          if (!Number.isInteger(parsedQId)) {
+            throw new BadRequestException('Invalid recipient email question ID.');
+          }
+          const matchedQuestion = await this.prisma.question.findFirst({
+            where: {
+              id: parsedQId,
+              section: { surveyId: existingSurvey.id },
+            },
+            select: { id: true },
+          });
+          if (!matchedQuestion) {
+            throw new BadRequestException(
+              'Selected recipient email question does not belong to this survey.',
+            );
+          }
+          surveyData.autoEmailQuestionId = matchedQuestion.id;
+        }
+      }
+
       const statusChanged =
         requestedStatus !== undefined &&
         existingSurvey.status !== requestedStatus;
@@ -2102,5 +2169,113 @@ export class SurveyService {
         data: { status: 'PUBLISHED' },
       });
     });
+  }
+
+  async sendTestAutoEmail(
+    idOrSlug: string,
+    userId: number,
+    userRole: string | undefined,
+    dto: TestAutoEmailDto,
+  ) {
+    const survey = await this.prisma.survey.findUnique({
+      where: isNaN(Number(idOrSlug))
+        ? { slug: idOrSlug }
+        : { id: Number(idOrSlug) },
+      select: {
+        id: true,
+        userId: true,
+        title: true,
+        autoEmailSubject: true,
+        autoEmailBody: true,
+        autoEmailCtaLabel: true,
+        autoEmailCtaUrl: true,
+        autoEmailReplyTo: true,
+        user: {
+          select: {
+            email: true,
+            firstName: true,
+          },
+        },
+      },
+    });
+
+    if (!survey) {
+      throw new NotFoundException('Survey not found');
+    }
+
+    const isAdmin = String(userRole || '').toLowerCase() === 'admin';
+    if (!isAdmin && survey.userId !== userId) {
+      throw new ForbiddenException(
+        'Only the survey owner or an admin can send a test confirmation email.',
+      );
+    }
+
+    const caller = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { email: true, firstName: true },
+    });
+
+    const recipientEmail = caller?.email || survey.user?.email;
+    if (!isValidEmailAddress(recipientEmail)) {
+      throw new BadRequestException(
+        'No valid account email found to receive the test email.',
+      );
+    }
+
+    const replyTo =
+      dto.autoEmailReplyTo !== undefined
+        ? dto.autoEmailReplyTo.trim()
+        : survey.autoEmailReplyTo;
+    if (replyTo && !isValidEmailAddress(replyTo)) {
+      throw new BadRequestException('Reply-To must be a valid email address.');
+    }
+
+    const ctaUrl =
+      dto.autoEmailCtaUrl !== undefined
+        ? dto.autoEmailCtaUrl.trim()
+        : survey.autoEmailCtaUrl;
+    if (ctaUrl && !isSafeHttpUrl(ctaUrl)) {
+      throw new BadRequestException(
+        'CTA URL must be a valid http:// or https:// link.',
+      );
+    }
+
+    const payload = buildSurveyAutoEmail({
+      surveyTitle: survey.title || 'Survey',
+      respondentName: caller?.firstName || survey.user?.firstName || 'Respondent',
+      subject:
+        dto.autoEmailSubject !== undefined
+          ? dto.autoEmailSubject
+          : survey.autoEmailSubject,
+      body:
+        dto.autoEmailBody !== undefined
+          ? dto.autoEmailBody
+          : survey.autoEmailBody,
+      ctaLabel:
+        dto.autoEmailCtaLabel !== undefined
+          ? dto.autoEmailCtaLabel
+          : survey.autoEmailCtaLabel,
+      ctaUrl,
+      replyTo,
+      creatorEmail: survey.user?.email,
+      isTest: true,
+    });
+
+    await sendEmail({
+      to: recipientEmail,
+      subject: payload.subject,
+      greeting: payload.greeting,
+      text: payload.text,
+      cta: payload.cta,
+      note: payload.note,
+      replyTo: payload.replyTo,
+      footerNote: payload.footerNote,
+    });
+
+    return {
+      status: 'success',
+      message: `Test email sent to ${recipientEmail}.`,
+      sentTo: recipientEmail,
+    };
   }
 }

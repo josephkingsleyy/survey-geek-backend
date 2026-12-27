@@ -117,14 +117,18 @@ export class ResponseController {
     return this.responseService.findBySurvey(surveyId);
   }
 
-  @ApiOperation({ summary: 'Finalize a survey submission for the authenticated user' })
+  @ApiOperation({
+    summary: 'Finalize a survey submission for an authenticated or guest respondent',
+  })
   @ApiParam({ name: 'surveyId', description: 'Survey ID' })
+  @OptionalAuth()
   @Post('submit/:surveyId')
   async submitSurvey(
     @Param('surveyId', ParseIntPipe) surveyId: number,
-    @CurrentUser('sub') sub: number,
+    @CurrentUser('sub') sub: number | undefined,
+    @Headers('x-guest-session-id') guestSessionHeader?: string,
   ) {
-    return this.responseService.submitSurvey(surveyId, sub);
+    return this.responseService.submitSurvey(surveyId, sub, guestSessionHeader);
   }
 
   @ApiOperation({ summary: 'Get my submitted responses for a specific survey' })

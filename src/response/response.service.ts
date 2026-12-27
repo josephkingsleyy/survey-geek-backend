@@ -21,6 +21,12 @@ import {
   generateCsvBuffer,
   generateXlsxBuffer,
 } from './response-export.util';
+import { sendEmail } from 'src/common/utils/mail-service';
+import {
+  buildSurveyAutoEmail,
+  extractEmailFromResponseAnswer,
+  isValidEmailAddress,
+} from 'src/common/utils/survey-auto-email.util';
 
 @Injectable()
 export class ResponseService {
@@ -545,16 +551,124 @@ export class ResponseService {
     }
   }
 
-  async submitSurvey(surveyId: number, userId: number) {
+  private async triggerAutomatedSubmissionEmail(
+    survey: {
+      id: number;
+      title: string | null;
+      autoEmailEnabled?: boolean;
+      autoEmailQuestionId?: number | null;
+      autoEmailSubject?: string | null;
+      autoEmailBody?: string | null;
+      autoEmailCtaLabel?: string | null;
+      autoEmailCtaUrl?: string | null;
+      autoEmailReplyTo?: string | null;
+      user?: { email?: string | null } | null;
+    },
+    userId?: number,
+    guestSessionId?: string | null,
+  ): Promise<void> {
+    if (!survey.autoEmailEnabled) return;
+
+    try {
+      let recipientEmail: string | null = null;
+      let respondentName: string | null = null;
+
+      // 1. Smart detection: prefer the mapped Short Text question's answer if configured
+      if (survey.autoEmailQuestionId) {
+        const mappedResponse = await this.prisma.response.findFirst({
+          where: {
+            surveyId: survey.id,
+            questionId: survey.autoEmailQuestionId,
+            ...(guestSessionId
+              ? { guestSessionId }
+              : userId
+                ? { userId }
+                : { id: -1 }),
+          },
+          select: { answerText: true },
+        });
+
+        const extracted = extractEmailFromResponseAnswer(
+          mappedResponse?.answerText,
+        );
+        if (extracted) {
+          recipientEmail = extracted;
+        }
+      }
+
+      // 2. Fallback to the signed-in user's account email (and grab their name for greeting)
+      if (userId && this.prisma.user?.findUnique) {
+        const respondentUser = await this.prisma.user.findUnique({
+          where: { id: userId },
+          select: { email: true, firstName: true },
+        });
+        if (respondentUser?.firstName) {
+          respondentName = respondentUser.firstName;
+        }
+        if (!recipientEmail && isValidEmailAddress(respondentUser?.email)) {
+          recipientEmail = respondentUser.email.trim();
+        }
+      }
+
+      if (!recipientEmail) {
+        return;
+      }
+
+      const payload = buildSurveyAutoEmail({
+        surveyTitle: survey.title || 'Survey',
+        respondentName,
+        subject: survey.autoEmailSubject,
+        body: survey.autoEmailBody,
+        ctaLabel: survey.autoEmailCtaLabel,
+        ctaUrl: survey.autoEmailCtaUrl,
+        replyTo: survey.autoEmailReplyTo,
+        creatorEmail: survey.user?.email,
+      });
+
+      await sendEmail({
+        to: recipientEmail,
+        subject: payload.subject,
+        greeting: payload.greeting,
+        text: payload.text,
+        cta: payload.cta,
+        replyTo: payload.replyTo,
+        footerNote: payload.footerNote,
+      });
+    } catch (error) {
+      console.error(
+        `❌ Automated submission email failed for survey ${survey.id}:`,
+        error,
+      );
+    }
+  }
+
+  async submitSurvey(
+    surveyId: number,
+    userId?: number,
+    guestSessionHeader?: string,
+  ) {
     try {
       const survey = await this.prisma.survey.findUnique({
         where: { id: surveyId },
         select: {
           id: true,
+          title: true,
           status: true,
           isFree: true,
           requireAuth: true,
           endDate: true,
+          autoEmailEnabled: true,
+          autoEmailQuestionId: true,
+          autoEmailSubject: true,
+          autoEmailBody: true,
+          autoEmailCtaLabel: true,
+          autoEmailCtaUrl: true,
+          autoEmailReplyTo: true,
+          user: {
+            select: {
+              email: true,
+            },
+          },
         },
       });
 
@@ -577,29 +691,65 @@ export class ResponseService {
         );
       }
 
-      await this.ensureNotAlreadySubmitted(survey.id, userId, survey);
+      const guestSessionId = this.resolveGuestSessionId(
+        undefined,
+        guestSessionHeader,
+      );
+      const isPublicOpenFreeSurvey = Boolean(
+        survey.isFree && !survey.requireAuth,
+      );
 
-      const submission = await this.prisma.surveySubmission.upsert({
-        where: {
-          userId_surveyId: {
+      if (!userId && !isPublicOpenFreeSurvey) {
+        throw new UnauthorizedException(
+          'Authentication is required to submit this survey',
+        );
+      }
+
+      if (!userId && !guestSessionId) {
+        throw new BadRequestException(
+          'A valid guest session is required to submit this survey',
+        );
+      }
+
+      // Track signed-in submission (skip upsert for repeat open-free submissions tagged with guestSessionId)
+      let submittedAt = new Date();
+      if (userId && !(isPublicOpenFreeSurvey && guestSessionId)) {
+        await this.ensureNotAlreadySubmitted(survey.id, userId, survey);
+
+        const submission = await this.prisma.surveySubmission.upsert({
+          where: {
+            userId_surveyId: {
+              userId,
+              surveyId: survey.id,
+            },
+          },
+          update: {
+            submittedAt: new Date(),
+          },
+          create: {
             userId,
             surveyId: survey.id,
           },
-        },
-        update: {
-          submittedAt: new Date(),
-        },
-        create: {
+        });
+        submittedAt = submission.submittedAt;
+      }
+
+      // Fire-and-forget automated confirmation email so SMTP latency never blocks submission
+      if (survey.autoEmailEnabled) {
+        void this.triggerAutomatedSubmissionEmail(
+          survey,
           userId,
-          surveyId: survey.id,
-        },
-      });
+          guestSessionId,
+        );
+      }
 
       return {
         status: 'success',
         message: 'Survey submitted successfully.',
-        hasSubmitted: true,
-        submittedAt: submission.submittedAt,
+        hasSubmitted: Boolean(
+          userId && !(isPublicOpenFreeSurvey && guestSessionId),
+        ),
+        submittedAt,
       };
     } catch (error) {
       if (error instanceof HttpException) throw error;

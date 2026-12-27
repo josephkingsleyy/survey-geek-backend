@@ -11,6 +11,11 @@ import { ResponseService } from './response.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { NotificationService } from 'src/notification/notification.service';
 import { SurveyPointService } from 'src/survey/survey-point.service';
+import * as mailService from 'src/common/utils/mail-service';
+
+jest.mock('src/common/utils/mail-service', () => ({
+  sendEmail: jest.fn().mockResolvedValue(undefined),
+}));
 
 describe('ResponseService', () => {
   let service: ResponseService;
@@ -23,8 +28,10 @@ describe('ResponseService', () => {
 
     prisma = {
       survey: { findFirst: jest.fn(), findUnique: jest.fn() },
+      user: { findUnique: jest.fn() },
       response: {
         upsert: jest.fn(),
+        findFirst: jest.fn(),
         findMany: jest.fn(),
         findUnique: jest.fn(),
         update: jest.fn(),
@@ -459,6 +466,104 @@ describe('ResponseService', () => {
       expect(responsesSheet?.rowCount).toBe(3); // header + 2 anonymized respondents
       expect(responsesSheet?.getRow(2).getCell(2).value).toBe('Respondent #1');
       expect(responsesSheet?.getRow(3).getCell(2).value).toBe('Respondent #2');
+    });
+  });
+
+  describe('automated confirmation emails on submitSurvey', () => {
+    it('sends automated email to guest answer from mapped Short Text question', async () => {
+      prisma.survey.findUnique.mockResolvedValue({
+        id: 25,
+        title: 'Event Feedback',
+        status: SurveyStatus.PUBLISHED,
+        isFree: true,
+        requireAuth: false,
+        endDate: null,
+        autoEmailEnabled: true,
+        autoEmailQuestionId: 901,
+        autoEmailSubject: 'Thanks for {{survey_title}}',
+        autoEmailBody: 'We received your feedback!',
+        autoEmailCtaLabel: 'Visit Site',
+        autoEmailCtaUrl: 'https://example.com',
+        autoEmailReplyTo: null,
+        user: { email: 'creator@example.com' },
+      });
+      prisma.response.findFirst.mockResolvedValue({
+        answerText: 'guest.user@example.com',
+      });
+
+      const res = await service.submitSurvey(25, undefined, 'guest_session_abc');
+      expect(res.status).toBe('success');
+
+      // Allow fire-and-forget async email promise to flush
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(mailService.sendEmail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: 'guest.user@example.com',
+          subject: 'Thanks for Event Feedback',
+          text: 'We received your feedback!',
+          replyTo: 'creator@example.com',
+          cta: { label: 'Visit Site', url: 'https://example.com' },
+        }),
+      );
+    });
+
+    it('falls back to signed-in respondent account email when no email question is mapped', async () => {
+      const now = new Date();
+      prisma.survey.findUnique.mockResolvedValue({
+        id: 26,
+        title: 'Employee Pulse',
+        status: SurveyStatus.PUBLISHED,
+        isFree: false,
+        requireAuth: true,
+        endDate: null,
+        autoEmailEnabled: true,
+        autoEmailQuestionId: null,
+        autoEmailSubject: 'Received {{survey_title}}',
+        autoEmailBody: 'Hello {{respondent_name}}, thank you!',
+        autoEmailCtaLabel: null,
+        autoEmailCtaUrl: null,
+        autoEmailReplyTo: 'hr@company.com',
+        user: { email: 'owner@company.com' },
+      });
+      prisma.surveySubmission.findUnique.mockResolvedValue(null);
+      prisma.surveySubmission.upsert.mockResolvedValue({ submittedAt: now });
+      prisma.user.findUnique.mockResolvedValue({
+        email: 'ada@company.com',
+        firstName: 'Ada',
+      });
+
+      await service.submitSurvey(26, 42);
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(mailService.sendEmail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: 'ada@company.com',
+          greeting: 'Hello Ada,',
+          subject: 'Received Employee Pulse',
+          text: 'Hello Ada, thank you!',
+          replyTo: 'hr@company.com',
+        }),
+      );
+    });
+
+    it('does not send an email when autoEmailEnabled is false', async () => {
+      prisma.survey.findUnique.mockResolvedValue({
+        id: 27,
+        title: 'Quiet Survey',
+        status: SurveyStatus.PUBLISHED,
+        isFree: true,
+        requireAuth: false,
+        endDate: null,
+        autoEmailEnabled: false,
+        autoEmailQuestionId: null,
+        user: { email: 'owner@company.com' },
+      });
+
+      await service.submitSurvey(27, undefined, 'guest_session_xyz');
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(mailService.sendEmail).not.toHaveBeenCalled();
     });
   });
 });

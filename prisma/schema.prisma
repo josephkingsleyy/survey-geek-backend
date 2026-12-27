@@ -244,6 +244,13 @@ model Survey {
   showResponseSummary       Boolean?         @default(true)
   isFree                    Boolean            @default(false)
   requireAuth               Boolean            @default(true)
+  autoEmailEnabled          Boolean            @default(false)
+  autoEmailQuestionId       Int?
+  autoEmailSubject          String?
+  autoEmailBody             String?
+  autoEmailCtaLabel         String?
+  autoEmailCtaUrl           String?
+  autoEmailReplyTo          String?
   submissions               SurveySubmission[]
 }
 

@@ -20,6 +20,8 @@ export interface SendEmailOptions {
   greeting?: string;
   cta?: EmailCta;
   note?: EmailNote;
+  replyTo?: string;
+  footerNote?: string;
   attachments?: Attachment[];
 }
 
@@ -31,6 +33,8 @@ export const sendEmail = async ({
   greeting,
   cta,
   note,
+  replyTo,
+  footerNote,
   attachments = [],
 }: SendEmailOptions) => {
   const port = Number(process.env.MAIL_PORT) || 587; // 465 (SSL) or 587 (TLS)
@@ -53,6 +57,7 @@ export const sendEmail = async ({
       message: text,
       cta,
       note,
+      footerNote,
     });
 
   const finalAttachments: Attachment[] = [...attachments];
@@ -73,6 +78,7 @@ export const sendEmail = async ({
     await transporter.sendMail({
       from: `"${process.env.MAIL_FROM_NAME || 'SurveyGeek'}" <${fromAddress}>`,
       to,
+      ...(replyTo ? { replyTo } : {}),
       subject,
       text,
       html: resolvedHtml,
