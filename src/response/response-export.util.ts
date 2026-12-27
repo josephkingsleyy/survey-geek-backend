@@ -83,15 +83,13 @@ function formatTimestamp(dateValue?: Date | string | null): string {
   return d.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
 }
 
-function formatDateAnswer(raw?: string | null, allowTime?: boolean | null): string {
+function formatDateAnswer(raw?: string | null): string {
   if (!raw) return '';
   const trimmed = raw.trim();
   if (!trimmed) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
   const parsed = new Date(trimmed);
   if (Number.isNaN(parsed.getTime())) return trimmed;
-  if (allowTime) {
-    return parsed.toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
-  }
   return parsed.toISOString().slice(0, 10);
 }
 
@@ -457,7 +455,7 @@ export function buildExportDataset(survey: ExportableSurvey) {
             return resp.answerText ?? '';
 
           case QuestionType.DATE_TIME:
-            return formatDateAnswer(resp.answerText, q.allowTime);
+            return formatDateAnswer(resp.answerText);
 
           case QuestionType.SINGLE_CHOICE:
             return extractOptionLabel(resp.answerOption) || resp.answerText || '';
