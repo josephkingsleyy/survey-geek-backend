@@ -631,7 +631,7 @@ describe('ResponseService', () => {
         autoEmailEnabled: true,
         autoEmailQuestionId: 901,
         autoEmailSubject: 'Welcome',
-        autoEmailBody: 'Thanks!',
+        autoEmailBody: 'Hi {{respondent_name}},\n\nThanks!',
         autoEmailCtaLabel: 'Explore Home',
         autoEmailCtaUrl: 'https://example.com/home',
         autoEmailCtaRules: {
@@ -654,6 +654,12 @@ describe('ResponseService', () => {
         .mockResolvedValueOnce({
           answerOptions: [{ id: 3, text: 'Just Browsing' }],
         });
+      prisma.response.findMany.mockResolvedValueOnce([
+        {
+          answerText: 'tom cruise',
+          question: { text: 'Your Name' },
+        },
+      ]);
 
       await service.submitSurvey(29, undefined, 'guest_cond_2');
       await new Promise((resolve) => setImmediate(resolve));
@@ -661,6 +667,8 @@ describe('ResponseService', () => {
       expect(mailService.sendEmail).toHaveBeenCalledWith(
         expect.objectContaining({
           to: 'other@example.com',
+          greeting: 'Hi Tom,',
+          text: 'Thanks!',
           cta: { label: 'Explore Home', url: 'https://example.com/home' },
         }),
       );

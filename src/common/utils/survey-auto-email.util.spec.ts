@@ -3,8 +3,11 @@ import {
   DEFAULT_AUTO_EMAIL_BODY,
   DEFAULT_AUTO_EMAIL_SUBJECT,
   extractEmailFromResponseAnswer,
+  extractLeadingSalutation,
   extractSelectedOptionLabels,
+  formatRespondentFirstName,
   interpolateAutoEmailTemplate,
+  isLikelyRespondentNameQuestion,
   isSafeHttpUrl,
   isValidEmailAddress,
   resolveSurveyAutoEmailCta,
@@ -84,12 +87,9 @@ describe('survey-auto-email.util', () => {
     expect(built.subject).toBe(
       `Preview: ${DEFAULT_AUTO_EMAIL_SUBJECT.replace('{{survey_title}}', 'Q4 Feedback')}`,
     );
-    expect(built.greeting).toBe('');
+    expect(built.greeting).toBe('Hi Chidi,');
     expect(built.text).toBe(
-      DEFAULT_AUTO_EMAIL_BODY.replace('{{respondent_name}}', 'Chidi').replace(
-        '{{survey_title}}',
-        'Q4 Feedback',
-      ),
+      'Thank you for taking the time to complete Q4 Feedback. Your response has been recorded successfully.\n\nWe truly appreciate your feedback.',
     );
     expect(built.cta).toEqual({
       label: 'Download Report',
@@ -268,5 +268,34 @@ describe('survey-auto-email.util', () => {
       bodyOverride: 'Thanks for stopping by!',
       matchedOption: 'Just browsing',
     });
+  });
+
+  it('promotes leading salutation lines to bold greeting and detects respondent name questions', () => {
+    expect(
+      extractLeadingSalutation('Hi Tom Cruise,\n\nThanks for filling this out!'),
+    ).toEqual({
+      greeting: 'Hi Tom Cruise,',
+      body: 'Thanks for filling this out!',
+    });
+
+    expect(
+      extractLeadingSalutation('Thank you for filling this out!\n\nSee you soon.'),
+    ).toEqual({
+      greeting: '',
+      body: 'Thank you for filling this out!\n\nSee you soon.',
+    });
+
+    expect(isLikelyRespondentNameQuestion('Your Name')).toBe(true);
+    expect(isLikelyRespondentNameQuestion('What is your full name?')).toBe(true);
+    expect(isLikelyRespondentNameQuestion('First Name')).toBe(true);
+    expect(isLikelyRespondentNameQuestion('Company Name')).toBe(false);
+    expect(isLikelyRespondentNameQuestion('Business Name')).toBe(false);
+    expect(isLikelyRespondentNameQuestion('Email Address')).toBe(false);
+
+    expect(formatRespondentFirstName('Tom Cruise')).toBe('Tom');
+    expect(formatRespondentFirstName('  joseph uzochukwu  ')).toBe('Joseph');
+    expect(formatRespondentFirstName('ADA LOVELACE')).toBe('Ada');
+    expect(formatRespondentFirstName('McDonald Smith')).toBe('McDonald');
+    expect(formatRespondentFirstName('   ')).toBe('');
   });
 });

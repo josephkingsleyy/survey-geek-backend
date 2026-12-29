@@ -102,12 +102,75 @@ export const extractTextFromResponseAnswer = (
   return null;
 };
 
+const EXCLUDED_NAME_QUESTION_REGEX =
+  /\b(company|business|organization|organisation|brand|product|project|school|university|event|survey|group|team|church|club|user\s*name|username|pet|child|spouse|partner|emergency|contact\s+person)\b/i;
+
+const LIKELY_NAME_QUESTION_REGEX =
+  /^(your\s+|full\s+|first\s+|preferred\s+)?name\b|\bwhat\s+is\s+your\s+(full\s+|first\s+|preferred\s+)?name\b|\b(your|full|first)\s+name\b/i;
+
+export const isLikelyRespondentNameQuestion = (
+  questionText?: string | null,
+): boolean => {
+  if (!questionText) return false;
+  const normalized = questionText.trim();
+  if (!normalized || normalized.length > 120) return false;
+  if (EXCLUDED_NAME_QUESTION_REGEX.test(normalized)) return false;
+  return LIKELY_NAME_QUESTION_REGEX.test(normalized);
+};
+
+const SALUTATION_LINE_REGEX =
+  /^(hi|hello|hey|dear|greetings|welcome|good\s+(morning|afternoon|evening))\b[^\n]{0,80}[,!:]?\s*$/i;
+
+export const extractLeadingSalutation = (
+  text: string,
+): { greeting: string; body: string } => {
+  const normalized = text.replace(/\r\n/g, '\n').trim();
+  if (!normalized) return { greeting: '', body: '' };
+
+  const lines = normalized.split('\n');
+  if (lines.length < 2) {
+    return { greeting: '', body: normalized };
+  }
+
+  const firstLine = lines[0].trim();
+  if (
+    firstLine &&
+    firstLine.length <= 90 &&
+    SALUTATION_LINE_REGEX.test(firstLine)
+  ) {
+    const remaining = lines.slice(1).join('\n').trim();
+    if (remaining) {
+      return { greeting: firstLine, body: remaining };
+    }
+  }
+
+  return { greeting: '', body: normalized };
+};
+
+export const formatRespondentFirstName = (
+  rawName?: string | null,
+): string => {
+  if (!rawName) return '';
+  const trimmed = rawName.trim();
+  if (!trimmed) return '';
+  const firstToken = trimmed.split(/\s+/)[0];
+  if (!firstToken) return '';
+
+  // Normalize all-lowercase or all-uppercase single names while preserving intentional mixed case (e.g. McDonald)
+  if (firstToken === firstToken.toLowerCase() || firstToken === firstToken.toUpperCase()) {
+    return (
+      firstToken.charAt(0).toUpperCase() + firstToken.slice(1).toLowerCase()
+    );
+  }
+  return firstToken.charAt(0).toUpperCase() + firstToken.slice(1);
+};
+
 export const interpolateAutoEmailTemplate = (
   template: string,
   vars: { surveyTitle: string; respondentName?: string },
 ): string => {
   const safeSurveyTitle = (vars.surveyTitle || 'this survey').trim();
-  const safeRespondentName = (vars.respondentName || '').trim();
+  const safeRespondentName = formatRespondentFirstName(vars.respondentName);
 
   let result = template.replace(/\{\{\s*survey_title\s*\}\}/gi, safeSurveyTitle);
 
@@ -395,7 +458,7 @@ export const buildSurveyAutoEmail = ({
   previewNoteText,
 }: BuildSurveyAutoEmailParams): BuiltSurveyAutoEmail => {
   const resolvedSurveyTitle = (surveyTitle || 'Survey').trim();
-  const cleanName = (respondentName || '').trim();
+  const cleanName = formatRespondentFirstName(respondentName);
   const vars = {
     surveyTitle: resolvedSurveyTitle,
     respondentName: cleanName,
@@ -410,10 +473,12 @@ export const buildSurveyAutoEmail = ({
     : interpolatedSubject;
 
   const rawBody = (body || '').trim() || DEFAULT_AUTO_EMAIL_BODY;
-  const finalText = interpolateAutoEmailTemplate(rawBody, vars);
+  const interpolatedBody = interpolateAutoEmailTemplate(rawBody, vars);
 
-  // Empty string omits the hardcoded template greeting so creators control the full opening in the body
-  const greeting = '';
+  // Promote a leading salutation line (e.g. "Hi Joseph,") to the bold email heading
+  // so creators keep full control over the wording while keeping the crisp bold style.
+  const { greeting, body: finalText } =
+    extractLeadingSalutation(interpolatedBody);
 
   const trimmedCtaLabel = (ctaLabel || '').trim();
   const trimmedCtaUrl = (ctaUrl || '').trim();

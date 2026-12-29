@@ -28,6 +28,7 @@ import {
   extractEmailFromResponseAnswer,
   extractSelectedOptionLabels,
   extractTextFromResponseAnswer,
+  isLikelyRespondentNameQuestion,
   isValidEmailAddress,
   resolveSurveyAutoEmailCta,
   sanitizeAutoEmailCtaConfig,
@@ -634,6 +635,35 @@ export class ResponseService {
         }
         if (!recipientEmail && isValidEmailAddress(respondentUser?.email)) {
           recipientEmail = respondentUser.email.trim();
+        }
+      }
+
+      // 2b. Smart fallback: if no name question was explicitly mapped and respondentName is still empty,
+      // look for a Short Text question asking for the respondent's name (e.g. "Your Name", "Full Name").
+      if (
+        !respondentName &&
+        !survey.autoEmailNameQuestionId &&
+        this.prisma.response?.findMany
+      ) {
+        const textResponses = await this.prisma.response.findMany({
+          where: {
+            surveyId: survey.id,
+            ...respondentScope,
+            answerText: { not: null },
+            question: { type: 'TEXT' },
+          },
+          select: {
+            answerText: true,
+            question: { select: { text: true } },
+          },
+        });
+        const nameMatch = (textResponses || []).find(
+          (r: any) =>
+            isLikelyRespondentNameQuestion(r?.question?.text) &&
+            Boolean(extractTextFromResponseAnswer(r?.answerText)),
+        );
+        if (nameMatch) {
+          respondentName = extractTextFromResponseAnswer(nameMatch.answerText);
         }
       }
 
