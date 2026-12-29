@@ -358,6 +358,10 @@ export class UpdateSurveyDto {
   @IsOptional()
   autoEmailQuestionId?: number | null;
 
+  @ApiPropertyOptional({ example: 43, nullable: true })
+  @IsOptional()
+  autoEmailNameQuestionId?: number | null;
+
   @ApiPropertyOptional({ example: 'Thank you for completing {{survey_title}}' })
   @IsOptional()
   @IsString()

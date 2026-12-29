@@ -1264,6 +1264,33 @@ export class SurveyService {
         }
       }
 
+      if (updateSurveyDto.autoEmailNameQuestionId !== undefined) {
+        if (
+          updateSurveyDto.autoEmailNameQuestionId === null ||
+          Number(updateSurveyDto.autoEmailNameQuestionId) <= 0
+        ) {
+          surveyData.autoEmailNameQuestionId = null;
+        } else {
+          const parsedNameQId = Number(updateSurveyDto.autoEmailNameQuestionId);
+          if (!Number.isInteger(parsedNameQId)) {
+            throw new BadRequestException('Invalid recipient name question ID.');
+          }
+          const matchedNameQuestion = await this.prisma.question.findFirst({
+            where: {
+              id: parsedNameQId,
+              section: { surveyId: existingSurvey.id },
+            },
+            select: { id: true },
+          });
+          if (!matchedNameQuestion) {
+            throw new BadRequestException(
+              'Selected recipient name question does not belong to this survey.',
+            );
+          }
+          surveyData.autoEmailNameQuestionId = matchedNameQuestion.id;
+        }
+      }
+
       if (updateSurveyDto.autoEmailCtaRules !== undefined) {
         const { config, error } = sanitizeAutoEmailCtaConfig(
           updateSurveyDto.autoEmailCtaRules,
@@ -2227,6 +2254,7 @@ export class SurveyService {
           select: {
             email: true,
             firstName: true,
+            username: true,
           },
         },
       },
@@ -2245,7 +2273,7 @@ export class SurveyService {
 
     const caller = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { email: true, firstName: true },
+      select: { email: true, firstName: true, username: true },
     });
 
     const recipientEmail = caller?.email || survey.user?.email;
@@ -2324,7 +2352,12 @@ export class SurveyService {
 
     const payload = buildSurveyAutoEmail({
       surveyTitle: survey.title || 'Survey',
-      respondentName: caller?.firstName || survey.user?.firstName || 'Respondent',
+      respondentName:
+        caller?.firstName ||
+        caller?.username ||
+        survey.user?.firstName ||
+        survey.user?.username ||
+        'Respondent',
       subject:
         dto.autoEmailSubject !== undefined
           ? dto.autoEmailSubject

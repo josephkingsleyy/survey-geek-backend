@@ -27,6 +27,7 @@ import {
   buildSurveyAutoEmail,
   extractEmailFromResponseAnswer,
   extractSelectedOptionLabels,
+  extractTextFromResponseAnswer,
   isValidEmailAddress,
   resolveSurveyAutoEmailCta,
   sanitizeAutoEmailCtaConfig,
@@ -561,6 +562,7 @@ export class ResponseService {
       title: string | null;
       autoEmailEnabled?: boolean;
       autoEmailQuestionId?: number | null;
+      autoEmailNameQuestionId?: number | null;
       autoEmailSubject?: string | null;
       autoEmailBody?: string | null;
       autoEmailCtaLabel?: string | null;
@@ -602,14 +604,33 @@ export class ResponseService {
         }
       }
 
-      // 2. Fallback to the signed-in user's account email (and grab their name for greeting)
+      // 1b. Smart name detection: prefer the mapped Short Text name question if configured
+      if (survey.autoEmailNameQuestionId) {
+        const mappedNameResponse = await this.prisma.response.findFirst({
+          where: {
+            surveyId: survey.id,
+            questionId: survey.autoEmailNameQuestionId,
+            ...respondentScope,
+          },
+          select: { answerText: true },
+        });
+        const extractedName = extractTextFromResponseAnswer(
+          mappedNameResponse?.answerText,
+        );
+        if (extractedName) {
+          respondentName = extractedName;
+        }
+      }
+
+      // 2. Fallback to the signed-in user's account email & name
       if (userId && this.prisma.user?.findUnique) {
         const respondentUser = await this.prisma.user.findUnique({
           where: { id: userId },
-          select: { email: true, firstName: true },
+          select: { email: true, firstName: true, username: true },
         });
-        if (respondentUser?.firstName) {
-          respondentName = respondentUser.firstName;
+        if (!respondentName) {
+          respondentName =
+            respondentUser?.firstName || respondentUser?.username || null;
         }
         if (!recipientEmail && isValidEmailAddress(respondentUser?.email)) {
           recipientEmail = respondentUser.email.trim();
@@ -692,6 +713,7 @@ export class ResponseService {
           endDate: true,
           autoEmailEnabled: true,
           autoEmailQuestionId: true,
+          autoEmailNameQuestionId: true,
           autoEmailSubject: true,
           autoEmailBody: true,
           autoEmailCtaLabel: true,

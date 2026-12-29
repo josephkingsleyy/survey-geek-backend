@@ -246,6 +246,7 @@ model Survey {
   requireAuth               Boolean            @default(true)
   autoEmailEnabled          Boolean            @default(false)
   autoEmailQuestionId       Int?
+  autoEmailNameQuestionId   Int?
   autoEmailSubject          String?
   autoEmailBody             String?
   autoEmailCtaLabel         String?

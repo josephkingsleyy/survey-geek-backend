@@ -43,13 +43,32 @@ describe('survey-auto-email.util', () => {
     expect(extractEmailFromResponseAnswer('hello world')).toBeNull();
   });
 
-  it('interpolates survey_title and respondent_name tokens', () => {
+  it('interpolates survey_title and respondent_name tokens (including natural blank-name handling)', () => {
     expect(
       interpolateAutoEmailTemplate('Hi {{respondent_name}}, thanks for {{survey_title}}!', {
         surveyTitle: 'Customer Pulse',
         respondentName: 'Ada',
       }),
     ).toBe('Hi Ada, thanks for Customer Pulse!');
+
+    // Missing name after salutation falls back to "there"
+    expect(
+      interpolateAutoEmailTemplate('Hi {{respondent_name}}, welcome!', {
+        surveyTitle: 'Customer Pulse',
+        respondentName: '',
+      }),
+    ).toBe('Hi there, welcome!');
+
+    // Missing name mid-sentence omits cleanly without leaving "there" or double spaces
+    expect(
+      interpolateAutoEmailTemplate(
+        'Thank you  {{respondent_name}} for taking the time to complete {{survey_title}}.',
+        {
+          surveyTitle: 'Momently Sign Up Form',
+          respondentName: '',
+        },
+      ),
+    ).toBe('Thank you for taking the time to complete Momently Sign Up Form.');
   });
 
   it('builds automated confirmation email with defaults, CTA, omitted default Reply-To, and preview banner', () => {
@@ -65,9 +84,12 @@ describe('survey-auto-email.util', () => {
     expect(built.subject).toBe(
       `Preview: ${DEFAULT_AUTO_EMAIL_SUBJECT.replace('{{survey_title}}', 'Q4 Feedback')}`,
     );
-    expect(built.greeting).toBe('Hello Chidi,');
+    expect(built.greeting).toBe('');
     expect(built.text).toBe(
-      DEFAULT_AUTO_EMAIL_BODY.replace('{{survey_title}}', 'Q4 Feedback'),
+      DEFAULT_AUTO_EMAIL_BODY.replace('{{respondent_name}}', 'Chidi').replace(
+        '{{survey_title}}',
+        'Q4 Feedback',
+      ),
     );
     expect(built.cta).toEqual({
       label: 'Download Report',

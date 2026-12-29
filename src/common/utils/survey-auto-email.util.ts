@@ -4,7 +4,7 @@ export const DEFAULT_AUTO_EMAIL_SUBJECT =
   'Thank you for completing {{survey_title}}';
 
 export const DEFAULT_AUTO_EMAIL_BODY =
-  'Thank you for taking the time to complete {{survey_title}}. Your response has been recorded successfully.\n\nWe truly appreciate your feedback.';
+  'Hi {{respondent_name}},\n\nThank you for taking the time to complete {{survey_title}}. Your response has been recorded successfully.\n\nWe truly appreciate your feedback.';
 
 const SIMPLE_EMAIL_REGEX =
   /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
@@ -71,16 +71,72 @@ export const extractEmailFromResponseAnswer = (
   return null;
 };
 
+export const extractTextFromResponseAnswer = (
+  answer: unknown,
+): string | null => {
+  if (answer == null) return null;
+
+  if (typeof answer === 'string') {
+    const trimmed = answer.trim();
+    if (!trimmed) return null;
+
+    if (trimmed.startsWith('{') || trimmed.startsWith('"')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        return extractTextFromResponseAnswer(parsed);
+      } catch {
+        // Plain text
+      }
+    }
+    return trimmed.replace(/[\r\n]+/g, ' ').trim() || null;
+  }
+
+  if (typeof answer === 'object') {
+    const candidate =
+      (answer as any).value ?? (answer as any).text ?? (answer as any).name;
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return candidate.replace(/[\r\n]+/g, ' ').trim() || null;
+    }
+  }
+
+  return null;
+};
+
 export const interpolateAutoEmailTemplate = (
   template: string,
   vars: { surveyTitle: string; respondentName?: string },
 ): string => {
   const safeSurveyTitle = (vars.surveyTitle || 'this survey').trim();
-  const safeRespondentName = (vars.respondentName || 'there').trim();
+  const safeRespondentName = (vars.respondentName || '').trim();
 
-  return template
-    .replace(/\{\{\s*survey_title\s*\}\}/gi, safeSurveyTitle)
-    .replace(/\{\{\s*respondent_name\s*\}\}/gi, safeRespondentName);
+  let result = template.replace(/\{\{\s*survey_title\s*\}\}/gi, safeSurveyTitle);
+
+  if (safeRespondentName) {
+    result = result.replace(
+      /\{\{\s*respondent_name\s*\}\}/gi,
+      safeRespondentName,
+    );
+  } else {
+    // After a salutation (Hi/Hello/Hey/Dear), fall back naturally to "there"
+    result = result.replace(
+      /\b(hi|hello|hey|dear)(\s+)\{\{\s*respondent_name\s*\}\}/gi,
+      '$1$2there',
+    );
+    // Everywhere else (e.g. "Thank you {{respondent_name}} for..."), omit cleanly without extra spaces
+    result = result
+      .replace(/[ \t]*\{\{\s*respondent_name\s*\}\}[ \t]*/gi, (match, offset, str) => {
+        const before = offset > 0 ? str[offset - 1] : '';
+        const after = str[offset + match.length] || '';
+        const needsSpace =
+          before &&
+          after &&
+          !/[\s(\["']/.test(before) &&
+          !/[\s,.;:!?\])"']/.test(after);
+        return needsSpace ? ' ' : '';
+      });
+  }
+
+  return result;
 };
 
 export interface AutoEmailCtaRule {
@@ -342,7 +398,7 @@ export const buildSurveyAutoEmail = ({
   const cleanName = (respondentName || '').trim();
   const vars = {
     surveyTitle: resolvedSurveyTitle,
-    respondentName: cleanName || 'there',
+    respondentName: cleanName,
   };
 
   const rawSubject = (subject || '').trim() || DEFAULT_AUTO_EMAIL_SUBJECT;
@@ -356,7 +412,8 @@ export const buildSurveyAutoEmail = ({
   const rawBody = (body || '').trim() || DEFAULT_AUTO_EMAIL_BODY;
   const finalText = interpolateAutoEmailTemplate(rawBody, vars);
 
-  const greeting = cleanName ? `Hello ${cleanName},` : 'Hello,';
+  // Empty string omits the hardcoded template greeting so creators control the full opening in the body
+  const greeting = '';
 
   const trimmedCtaLabel = (ctaLabel || '').trim();
   const trimmedCtaUrl = (ctaUrl || '').trim();

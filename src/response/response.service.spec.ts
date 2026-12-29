@@ -539,7 +539,7 @@ describe('ResponseService', () => {
       expect(mailService.sendEmail).toHaveBeenCalledWith(
         expect.objectContaining({
           to: 'ada@company.com',
-          greeting: 'Hello Ada,',
+          greeting: '',
           subject: 'Received Employee Pulse',
           text: 'Hello Ada, thank you!',
           replyTo: 'hr@company.com',
@@ -576,6 +576,7 @@ describe('ResponseService', () => {
         endDate: null,
         autoEmailEnabled: true,
         autoEmailQuestionId: 901,
+        autoEmailNameQuestionId: 903,
         autoEmailSubject: 'Welcome to {{survey_title}}',
         autoEmailBody: 'Here is your personalized next step.',
         autoEmailCtaLabel: 'General Portal',
@@ -593,7 +594,7 @@ describe('ResponseService', () => {
               optionText: 'Business',
               label: 'Book Demo',
               url: 'https://example.com/demo',
-              body: 'Thanks for telling us about your business in {{survey_title}}!',
+              body: 'Thanks {{respondent_name}} for telling us about your business in {{survey_title}}!',
             },
           ],
         },
@@ -603,6 +604,7 @@ describe('ResponseService', () => {
 
       prisma.response.findFirst
         .mockResolvedValueOnce({ answerText: 'biz@example.com' })
+        .mockResolvedValueOnce({ answerText: 'Joseph' })
         .mockResolvedValueOnce({ answerOption: { id: 2, text: 'Business' } });
 
       await service.submitSurvey(28, undefined, 'guest_cond_1');
@@ -611,7 +613,8 @@ describe('ResponseService', () => {
       expect(mailService.sendEmail).toHaveBeenCalledWith(
         expect.objectContaining({
           to: 'biz@example.com',
-          text: 'Thanks for telling us about your business in Onboarding Survey!',
+          greeting: '',
+          text: 'Thanks Joseph for telling us about your business in Onboarding Survey!',
           cta: { label: 'Book Demo', url: 'https://example.com/demo' },
         }),
       );
