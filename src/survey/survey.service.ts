@@ -1284,12 +1284,9 @@ export class SurveyService {
               'Selected CTA trigger question does not belong to this survey.',
             );
           }
-          if (
-            triggerQ.type !== 'SINGLE_CHOICE' &&
-            triggerQ.type !== 'MULTIPLE_CHOICE'
-          ) {
+          if (triggerQ.type !== 'SINGLE_CHOICE') {
             throw new BadRequestException(
-              'CTA trigger question must be a Single Choice or Multiple Choice question.',
+              'CTA trigger question must be a Single Choice question.',
             );
           }
         }
