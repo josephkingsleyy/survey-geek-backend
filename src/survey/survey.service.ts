@@ -2289,16 +2289,19 @@ export class SurveyService {
     }
 
     let resolvedCtaOverride: { label: string; url: string } | undefined;
+    let resolvedBodyOverride: string | undefined;
     let previewNoteText: string | undefined;
 
     if (ctaConfig?.mode === 'conditional') {
       const configuredRules = (ctaConfig.rules || []).filter(
-        (r) => r.optionText && r.label && isSafeHttpUrl(r.url),
+        (r) =>
+          r.optionText &&
+          ((r.label && isSafeHttpUrl(r.url)) || Boolean((r.body || '').trim())),
       );
       const selectedPreviewOption =
         (dto.previewCtaOption || '').trim() || configuredRules[0]?.optionText;
 
-      const { cta, matchedOption } = resolveSurveyAutoEmailCta({
+      const { cta, bodyOverride, matchedOption } = resolveSurveyAutoEmailCta({
         ctaRules: ctaConfig as AutoEmailCtaConfig,
         selectedOptions: selectedPreviewOption ? [selectedPreviewOption] : [],
         fallbackLabel: ctaLabel,
@@ -2306,12 +2309,18 @@ export class SurveyService {
       });
 
       resolvedCtaOverride = cta;
+      resolvedBodyOverride = bodyOverride;
       previewNoteText = matchedOption
-        ? `This is a preview of your automated confirmation email showing the conditional button for "${matchedOption}".`
+        ? `This is a preview of your automated confirmation email for respondents who select "${matchedOption}".`
         : cta
           ? 'This is a preview of your automated confirmation email showing the fallback button.'
-          : 'This is a preview of your automated confirmation email. No conditional or fallback button matched for this preview.';
+          : 'This is a preview of your automated confirmation email. No conditional rule or fallback button matched for this preview.';
     }
+
+    const baseBody =
+      dto.autoEmailBody !== undefined
+        ? dto.autoEmailBody
+        : survey.autoEmailBody;
 
     const payload = buildSurveyAutoEmail({
       surveyTitle: survey.title || 'Survey',
@@ -2320,10 +2329,7 @@ export class SurveyService {
         dto.autoEmailSubject !== undefined
           ? dto.autoEmailSubject
           : survey.autoEmailSubject,
-      body:
-        dto.autoEmailBody !== undefined
-          ? dto.autoEmailBody
-          : survey.autoEmailBody,
+      body: resolvedBodyOverride ?? baseBody,
       ctaLabel: ctaConfig?.mode === 'conditional' ? undefined : ctaLabel,
       ctaUrl: ctaConfig?.mode === 'conditional' ? undefined : ctaUrl,
       ctaOverride: resolvedCtaOverride,

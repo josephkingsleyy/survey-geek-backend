@@ -641,7 +641,7 @@ export class ResponseService {
         selectedOptions = extractSelectedOptionLabels(triggerResponse);
       }
 
-      const { cta: resolvedCta } = resolveSurveyAutoEmailCta({
+      const { cta: resolvedCta, bodyOverride } = resolveSurveyAutoEmailCta({
         ctaRules: ctaConfig as AutoEmailCtaConfig | null,
         selectedOptions,
         fallbackLabel: survey.autoEmailCtaLabel,
@@ -652,7 +652,7 @@ export class ResponseService {
         surveyTitle: survey.title || 'Survey',
         respondentName,
         subject: survey.autoEmailSubject,
-        body: survey.autoEmailBody,
+        body: bodyOverride ?? survey.autoEmailBody,
         ctaOverride: resolvedCta,
         replyTo: survey.autoEmailReplyTo,
         creatorEmail: survey.user?.email,

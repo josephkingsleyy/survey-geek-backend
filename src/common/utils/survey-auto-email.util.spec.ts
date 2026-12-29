@@ -200,4 +200,51 @@ describe('survey-auto-email.util', () => {
       }),
     ).toEqual({ cta: undefined });
   });
+
+  it('supports optional per-option custom email message override with or without CTA', () => {
+    const sanitized = sanitizeAutoEmailCtaConfig({
+      mode: 'conditional',
+      questionId: 15,
+      rules: [
+        {
+          optionText: 'Self-serve',
+          label: 'Open Guide',
+          url: 'https://example.com/guide',
+          body: 'Here is your quickstart guide for {{survey_title}}.',
+        },
+        {
+          optionText: 'Just browsing',
+          label: '',
+          url: '',
+          body: 'Thanks for stopping by!',
+        },
+      ],
+    });
+    expect(sanitized.error).toBeUndefined();
+    expect(sanitized.config?.rules).toHaveLength(2);
+
+    // Option with both CTA + custom body
+    expect(
+      resolveSurveyAutoEmailCta({
+        ctaRules: sanitized.config,
+        selectedOptions: ['Self-serve'],
+      }),
+    ).toEqual({
+      cta: { label: 'Open Guide', url: 'https://example.com/guide' },
+      bodyOverride: 'Here is your quickstart guide for {{survey_title}}.',
+      matchedOption: 'Self-serve',
+    });
+
+    // Option with custom body only (no CTA, no fallback)
+    expect(
+      resolveSurveyAutoEmailCta({
+        ctaRules: sanitized.config,
+        selectedOptions: ['Just browsing'],
+      }),
+    ).toEqual({
+      cta: undefined,
+      bodyOverride: 'Thanks for stopping by!',
+      matchedOption: 'Just browsing',
+    });
+  });
 });

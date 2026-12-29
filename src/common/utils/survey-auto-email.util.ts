@@ -85,8 +85,9 @@ export const interpolateAutoEmailTemplate = (
 
 export interface AutoEmailCtaRule {
   optionText: string;
-  label: string;
-  url: string;
+  label?: string;
+  url?: string;
+  body?: string;
 }
 
 export interface AutoEmailCtaConfig {
@@ -129,9 +130,10 @@ export const sanitizeAutoEmailCtaConfig = (
     const optionText = String((item as any).optionText ?? '').trim();
     const label = String((item as any).label ?? '').trim();
     const url = String((item as any).url ?? '').trim();
+    const body = String((item as any).body ?? '').trim();
 
     if (!optionText) continue;
-    if (!label && !url) continue; // unmapped option — omit CTA or fall back
+    if (!label && !url && !body) continue; // unmapped option — omit CTA or fall back
 
     if (label && !url) {
       return {
@@ -145,14 +147,18 @@ export const sanitizeAutoEmailCtaConfig = (
         error: `Please provide a button label for option "${optionText}", or clear its button URL.`,
       };
     }
-    if (!isSafeHttpUrl(url)) {
+    if (url && !isSafeHttpUrl(url)) {
       return {
         config: null,
         error: `CTA URL for option "${optionText}" must be a valid http:// or https:// link.`,
       };
     }
 
-    sanitizedRules.push({ optionText, label, url });
+    sanitizedRules.push({
+      optionText,
+      ...(label && url ? { label, url } : {}),
+      ...(body ? { body } : {}),
+    });
   }
 
   return {
@@ -248,7 +254,7 @@ export const resolveSurveyAutoEmailCta = ({
   selectedOptions?: string[];
   fallbackLabel?: string | null;
   fallbackUrl?: string | null;
-}): { cta?: EmailCta; matchedOption?: string } => {
+}): { cta?: EmailCta; bodyOverride?: string; matchedOption?: string } => {
   const buildValidCta = (
     label?: string | null,
     url?: string | null,
@@ -270,14 +276,19 @@ export const resolveSurveyAutoEmailCta = ({
       }
     }
 
-    // For Single Choice or Multiple Choice: first selected option with a valid CTA wins
+    // Match the respondent's selected option to its configured CTA and/or custom body
     for (const selected of selectedOptions || []) {
       const key = selected.trim().toLowerCase();
       const matched = ruleMap.get(key);
       if (matched) {
-        const resolved = buildValidCta(matched.label, matched.url);
-        if (resolved) {
-          return { cta: resolved, matchedOption: matched.optionText };
+        const resolvedCta = buildValidCta(matched.label, matched.url);
+        const bodyOverride = (matched.body || '').trim() || undefined;
+        if (resolvedCta || bodyOverride) {
+          return {
+            cta: resolvedCta ?? buildValidCta(fallbackLabel, fallbackUrl),
+            ...(bodyOverride ? { bodyOverride } : {}),
+            matchedOption: matched.optionText,
+          };
         }
       }
     }

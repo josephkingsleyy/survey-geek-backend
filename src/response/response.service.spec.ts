@@ -593,6 +593,7 @@ describe('ResponseService', () => {
               optionText: 'Business',
               label: 'Book Demo',
               url: 'https://example.com/demo',
+              body: 'Thanks for telling us about your business in {{survey_title}}!',
             },
           ],
         },
@@ -610,6 +611,7 @@ describe('ResponseService', () => {
       expect(mailService.sendEmail).toHaveBeenCalledWith(
         expect.objectContaining({
           to: 'biz@example.com',
+          text: 'Thanks for telling us about your business in Onboarding Survey!',
           cta: { label: 'Book Demo', url: 'https://example.com/demo' },
         }),
       );
