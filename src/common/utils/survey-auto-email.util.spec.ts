@@ -3,9 +3,12 @@ import {
   DEFAULT_AUTO_EMAIL_BODY,
   DEFAULT_AUTO_EMAIL_SUBJECT,
   extractEmailFromResponseAnswer,
+  extractSelectedOptionLabels,
   interpolateAutoEmailTemplate,
   isSafeHttpUrl,
   isValidEmailAddress,
+  resolveSurveyAutoEmailCta,
+  sanitizeAutoEmailCtaConfig,
 } from './survey-auto-email.util';
 
 describe('survey-auto-email.util', () => {
@@ -89,5 +92,112 @@ describe('survey-auto-email.util', () => {
     expect(built.replyTo).toBe('support@brand.com');
     expect(built.cta).toBeUndefined();
     expect(built.note).toBeUndefined();
+  });
+
+  it('sanitizes conditional CTA rules and rejects incomplete or unsafe URLs', () => {
+    const valid = sanitizeAutoEmailCtaConfig({
+      mode: 'conditional',
+      questionId: 42,
+      rules: [
+        { optionText: 'Option A', label: 'Go A', url: 'https://a.example.com' },
+        { optionText: 'Option B', label: '', url: '' }, // unmapped skipped cleanly
+      ],
+    });
+    expect(valid.error).toBeUndefined();
+    expect(valid.config).toEqual({
+      mode: 'conditional',
+      questionId: 42,
+      rules: [
+        { optionText: 'Option A', label: 'Go A', url: 'https://a.example.com' },
+      ],
+    });
+
+    const unsafe = sanitizeAutoEmailCtaConfig({
+      mode: 'conditional',
+      questionId: 42,
+      rules: [
+        { optionText: 'Option A', label: 'Bad', url: 'javascript:alert(1)' },
+      ],
+    });
+    expect(unsafe.error).toContain('http:// or https://');
+
+    const missingUrl = sanitizeAutoEmailCtaConfig({
+      mode: 'conditional',
+      questionId: 42,
+      rules: [{ optionText: 'Option A', label: 'Only Label', url: '' }],
+    });
+    expect(missingUrl.error).toContain('button URL');
+  });
+
+  it('extracts selected option labels from Single Choice and Multiple Choice responses', () => {
+    expect(
+      extractSelectedOptionLabels({
+        answerOption: { id: 1, text: 'Starter Plan' },
+      }),
+    ).toEqual(['Starter Plan']);
+
+    expect(
+      extractSelectedOptionLabels({
+        answerOptions: [
+          { id: 1, text: 'Design' },
+          { id: 2, text: 'Engineering' },
+        ],
+      }),
+    ).toEqual(['Design', 'Engineering']);
+  });
+
+  it('resolves conditional CTA with first-match-wins and optional fallback', () => {
+    const ctaRules = {
+      mode: 'conditional' as const,
+      questionId: 10,
+      rules: [
+        { optionText: 'Starter', label: 'Starter Guide', url: 'https://example.com/starter' },
+        { optionText: 'Pro', label: 'Pro Onboarding', url: 'https://example.com/pro' },
+      ],
+    };
+
+    // Single choice case-insensitive match
+    expect(
+      resolveSurveyAutoEmailCta({
+        ctaRules,
+        selectedOptions: ['  pro  '],
+        fallbackLabel: 'Default',
+        fallbackUrl: 'https://example.com/default',
+      }),
+    ).toEqual({
+      cta: { label: 'Pro Onboarding', url: 'https://example.com/pro' },
+      matchedOption: 'Pro',
+    });
+
+    // Multiple choice: first selected option with a configured rule wins
+    expect(
+      resolveSurveyAutoEmailCta({
+        ctaRules,
+        selectedOptions: ['Unmapped', 'Starter', 'Pro'],
+      }),
+    ).toEqual({
+      cta: { label: 'Starter Guide', url: 'https://example.com/starter' },
+      matchedOption: 'Starter',
+    });
+
+    // Unmatched with fallback configured -> uses fallback
+    expect(
+      resolveSurveyAutoEmailCta({
+        ctaRules,
+        selectedOptions: ['Enterprise'],
+        fallbackLabel: 'Contact Sales',
+        fallbackUrl: 'https://example.com/sales',
+      }),
+    ).toEqual({
+      cta: { label: 'Contact Sales', url: 'https://example.com/sales' },
+    });
+
+    // Unmatched without fallback -> omits CTA cleanly
+    expect(
+      resolveSurveyAutoEmailCta({
+        ctaRules,
+        selectedOptions: ['Enterprise'],
+      }),
+    ).toEqual({ cta: undefined });
   });
 });

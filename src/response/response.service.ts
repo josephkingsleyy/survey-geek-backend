@@ -23,9 +23,13 @@ import {
 } from './response-export.util';
 import { sendEmail } from 'src/common/utils/mail-service';
 import {
+  AutoEmailCtaConfig,
   buildSurveyAutoEmail,
   extractEmailFromResponseAnswer,
+  extractSelectedOptionLabels,
   isValidEmailAddress,
+  resolveSurveyAutoEmailCta,
+  sanitizeAutoEmailCtaConfig,
 } from 'src/common/utils/survey-auto-email.util';
 
 @Injectable()
@@ -561,6 +565,7 @@ export class ResponseService {
       autoEmailBody?: string | null;
       autoEmailCtaLabel?: string | null;
       autoEmailCtaUrl?: string | null;
+      autoEmailCtaRules?: unknown;
       autoEmailReplyTo?: string | null;
       user?: { email?: string | null } | null;
     },
@@ -572,6 +577,11 @@ export class ResponseService {
     try {
       let recipientEmail: string | null = null;
       let respondentName: string | null = null;
+      const respondentScope = guestSessionId
+        ? { guestSessionId }
+        : userId
+          ? { userId }
+          : { id: -1 };
 
       // 1. Smart detection: prefer the mapped Short Text question's answer if configured
       if (survey.autoEmailQuestionId) {
@@ -579,11 +589,7 @@ export class ResponseService {
           where: {
             surveyId: survey.id,
             questionId: survey.autoEmailQuestionId,
-            ...(guestSessionId
-              ? { guestSessionId }
-              : userId
-                ? { userId }
-                : { id: -1 }),
+            ...respondentScope,
           },
           select: { answerText: true },
         });
@@ -614,13 +620,40 @@ export class ResponseService {
         return;
       }
 
+      // 3. Resolve static or conditional CTA based on the respondent's answer
+      const { config: ctaConfig } = sanitizeAutoEmailCtaConfig(
+        survey.autoEmailCtaRules,
+      );
+      let selectedOptions: string[] = [];
+      if (ctaConfig?.mode === 'conditional' && ctaConfig.questionId) {
+        const triggerResponse = await this.prisma.response.findFirst({
+          where: {
+            surveyId: survey.id,
+            questionId: ctaConfig.questionId,
+            ...respondentScope,
+          },
+          select: {
+            answerOption: true,
+            answerOptions: true,
+            answerText: true,
+          },
+        });
+        selectedOptions = extractSelectedOptionLabels(triggerResponse);
+      }
+
+      const { cta: resolvedCta } = resolveSurveyAutoEmailCta({
+        ctaRules: ctaConfig as AutoEmailCtaConfig | null,
+        selectedOptions,
+        fallbackLabel: survey.autoEmailCtaLabel,
+        fallbackUrl: survey.autoEmailCtaUrl,
+      });
+
       const payload = buildSurveyAutoEmail({
         surveyTitle: survey.title || 'Survey',
         respondentName,
         subject: survey.autoEmailSubject,
         body: survey.autoEmailBody,
-        ctaLabel: survey.autoEmailCtaLabel,
-        ctaUrl: survey.autoEmailCtaUrl,
+        ctaOverride: resolvedCta,
         replyTo: survey.autoEmailReplyTo,
         creatorEmail: survey.user?.email,
       });
@@ -663,6 +696,7 @@ export class ResponseService {
           autoEmailBody: true,
           autoEmailCtaLabel: true,
           autoEmailCtaUrl: true,
+          autoEmailCtaRules: true,
           autoEmailReplyTo: true,
           user: {
             select: {

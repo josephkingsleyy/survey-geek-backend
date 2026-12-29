@@ -16,9 +16,12 @@ import { NotificationService } from 'src/notification/notification.service';
 import { Limit } from 'src/common/utils/app';
 import { sendEmail } from 'src/common/utils/mail-service';
 import {
+  AutoEmailCtaConfig,
   buildSurveyAutoEmail,
   isSafeHttpUrl,
   isValidEmailAddress,
+  resolveSurveyAutoEmailCta,
+  sanitizeAutoEmailCtaConfig,
 } from 'src/common/utils/survey-auto-email.util';
 import { SurveyStatus } from '@prisma/client';
 import { PricingService } from './pricing.service';
@@ -1261,6 +1264,38 @@ export class SurveyService {
         }
       }
 
+      if (updateSurveyDto.autoEmailCtaRules !== undefined) {
+        const { config, error } = sanitizeAutoEmailCtaConfig(
+          updateSurveyDto.autoEmailCtaRules,
+        );
+        if (error) {
+          throw new BadRequestException(error);
+        }
+        if (config?.mode === 'conditional' && config.questionId) {
+          const triggerQ = await this.prisma.question.findFirst({
+            where: {
+              id: config.questionId,
+              section: { surveyId: existingSurvey.id },
+            },
+            select: { id: true, type: true },
+          });
+          if (!triggerQ) {
+            throw new BadRequestException(
+              'Selected CTA trigger question does not belong to this survey.',
+            );
+          }
+          if (
+            triggerQ.type !== 'SINGLE_CHOICE' &&
+            triggerQ.type !== 'MULTIPLE_CHOICE'
+          ) {
+            throw new BadRequestException(
+              'CTA trigger question must be a Single Choice or Multiple Choice question.',
+            );
+          }
+        }
+        surveyData.autoEmailCtaRules = config ?? null;
+      }
+
       const statusChanged =
         requestedStatus !== undefined &&
         existingSurvey.status !== requestedStatus;
@@ -2189,6 +2224,7 @@ export class SurveyService {
         autoEmailBody: true,
         autoEmailCtaLabel: true,
         autoEmailCtaUrl: true,
+        autoEmailCtaRules: true,
         autoEmailReplyTo: true,
         user: {
           select: {
@@ -2240,6 +2276,46 @@ export class SurveyService {
       );
     }
 
+    const ctaLabel =
+      dto.autoEmailCtaLabel !== undefined
+        ? dto.autoEmailCtaLabel
+        : survey.autoEmailCtaLabel;
+
+    const rawCtaRules =
+      dto.autoEmailCtaRules !== undefined
+        ? dto.autoEmailCtaRules
+        : survey.autoEmailCtaRules;
+    const { config: ctaConfig, error: ctaRulesError } =
+      sanitizeAutoEmailCtaConfig(rawCtaRules);
+    if (ctaRulesError) {
+      throw new BadRequestException(ctaRulesError);
+    }
+
+    let resolvedCtaOverride: { label: string; url: string } | undefined;
+    let previewNoteText: string | undefined;
+
+    if (ctaConfig?.mode === 'conditional') {
+      const configuredRules = (ctaConfig.rules || []).filter(
+        (r) => r.optionText && r.label && isSafeHttpUrl(r.url),
+      );
+      const selectedPreviewOption =
+        (dto.previewCtaOption || '').trim() || configuredRules[0]?.optionText;
+
+      const { cta, matchedOption } = resolveSurveyAutoEmailCta({
+        ctaRules: ctaConfig as AutoEmailCtaConfig,
+        selectedOptions: selectedPreviewOption ? [selectedPreviewOption] : [],
+        fallbackLabel: ctaLabel,
+        fallbackUrl: ctaUrl,
+      });
+
+      resolvedCtaOverride = cta;
+      previewNoteText = matchedOption
+        ? `This is a preview of your automated confirmation email showing the conditional button for "${matchedOption}".`
+        : cta
+          ? 'This is a preview of your automated confirmation email showing the fallback button.'
+          : 'This is a preview of your automated confirmation email. No conditional or fallback button matched for this preview.';
+    }
+
     const payload = buildSurveyAutoEmail({
       surveyTitle: survey.title || 'Survey',
       respondentName: caller?.firstName || survey.user?.firstName || 'Respondent',
@@ -2251,14 +2327,13 @@ export class SurveyService {
         dto.autoEmailBody !== undefined
           ? dto.autoEmailBody
           : survey.autoEmailBody,
-      ctaLabel:
-        dto.autoEmailCtaLabel !== undefined
-          ? dto.autoEmailCtaLabel
-          : survey.autoEmailCtaLabel,
-      ctaUrl,
+      ctaLabel: ctaConfig?.mode === 'conditional' ? undefined : ctaLabel,
+      ctaUrl: ctaConfig?.mode === 'conditional' ? undefined : ctaUrl,
+      ctaOverride: resolvedCtaOverride,
       replyTo,
       creatorEmail: survey.user?.email,
       isTest: true,
+      previewNoteText,
     });
 
     await sendEmail({

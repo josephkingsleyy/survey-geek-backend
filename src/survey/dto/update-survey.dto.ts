@@ -381,6 +381,14 @@ export class UpdateSurveyDto {
   @IsString()
   autoEmailCtaUrl?: string | null;
 
+  @ApiPropertyOptional({
+    description:
+      'Optional conditional CTA rules mapping choice question options to specific CTA buttons',
+    nullable: true,
+  })
+  @IsOptional()
+  autoEmailCtaRules?: any;
+
   @ApiPropertyOptional({ example: 'creator@example.com' })
   @IsOptional()
   @IsString()
@@ -409,6 +417,21 @@ export class TestAutoEmailDto {
   @IsOptional()
   @IsString()
   autoEmailCtaUrl?: string;
+
+  @ApiPropertyOptional({
+    description: 'Draft conditional CTA rules to preview',
+    nullable: true,
+  })
+  @IsOptional()
+  autoEmailCtaRules?: any;
+
+  @ApiPropertyOptional({
+    example: 'Option A',
+    description: 'Optional choice option text to simulate when previewing conditional CTA',
+  })
+  @IsOptional()
+  @IsString()
+  previewCtaOption?: string;
 
   @ApiPropertyOptional({ example: 'creator@example.com' })
   @IsOptional()

@@ -250,6 +250,7 @@ model Survey {
   autoEmailBody             String?
   autoEmailCtaLabel         String?
   autoEmailCtaUrl           String?
+  autoEmailCtaRules         Json?
   autoEmailReplyTo          String?
   submissions               SurveySubmission[]
 }

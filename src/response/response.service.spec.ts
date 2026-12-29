@@ -565,5 +565,100 @@ describe('ResponseService', () => {
 
       expect(mailService.sendEmail).not.toHaveBeenCalled();
     });
+
+    it('sends the matching conditional CTA button based on the respondent choice answer', async () => {
+      prisma.survey.findUnique.mockResolvedValue({
+        id: 28,
+        title: 'Onboarding Survey',
+        status: SurveyStatus.PUBLISHED,
+        isFree: true,
+        requireAuth: false,
+        endDate: null,
+        autoEmailEnabled: true,
+        autoEmailQuestionId: 901,
+        autoEmailSubject: 'Welcome to {{survey_title}}',
+        autoEmailBody: 'Here is your personalized next step.',
+        autoEmailCtaLabel: 'General Portal',
+        autoEmailCtaUrl: 'https://example.com/general',
+        autoEmailCtaRules: {
+          mode: 'conditional',
+          questionId: 902,
+          rules: [
+            {
+              optionText: 'Creator',
+              label: 'Open Creator Kit',
+              url: 'https://example.com/creator-kit',
+            },
+            {
+              optionText: 'Business',
+              label: 'Book Demo',
+              url: 'https://example.com/demo',
+            },
+          ],
+        },
+        autoEmailReplyTo: null,
+        user: { email: 'owner@example.com' },
+      });
+
+      prisma.response.findFirst
+        .mockResolvedValueOnce({ answerText: 'biz@example.com' })
+        .mockResolvedValueOnce({ answerOption: { id: 2, text: 'Business' } });
+
+      await service.submitSurvey(28, undefined, 'guest_cond_1');
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(mailService.sendEmail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: 'biz@example.com',
+          cta: { label: 'Book Demo', url: 'https://example.com/demo' },
+        }),
+      );
+    });
+
+    it('uses the optional fallback CTA when the chosen option has no mapped rule', async () => {
+      prisma.survey.findUnique.mockResolvedValue({
+        id: 29,
+        title: 'Onboarding Survey',
+        status: SurveyStatus.PUBLISHED,
+        isFree: true,
+        requireAuth: false,
+        endDate: null,
+        autoEmailEnabled: true,
+        autoEmailQuestionId: 901,
+        autoEmailSubject: 'Welcome',
+        autoEmailBody: 'Thanks!',
+        autoEmailCtaLabel: 'Explore Home',
+        autoEmailCtaUrl: 'https://example.com/home',
+        autoEmailCtaRules: {
+          mode: 'conditional',
+          questionId: 902,
+          rules: [
+            {
+              optionText: 'Creator',
+              label: 'Open Creator Kit',
+              url: 'https://example.com/creator-kit',
+            },
+          ],
+        },
+        autoEmailReplyTo: null,
+        user: { email: 'owner@example.com' },
+      });
+
+      prisma.response.findFirst
+        .mockResolvedValueOnce({ answerText: 'other@example.com' })
+        .mockResolvedValueOnce({
+          answerOptions: [{ id: 3, text: 'Just Browsing' }],
+        });
+
+      await service.submitSurvey(29, undefined, 'guest_cond_2');
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(mailService.sendEmail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: 'other@example.com',
+          cta: { label: 'Explore Home', url: 'https://example.com/home' },
+        }),
+      );
+    });
   });
 });
