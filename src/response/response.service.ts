@@ -286,8 +286,9 @@ export class ResponseService {
       };
     } catch (error) {
       if (error instanceof HttpException) throw error;
+      console.error('❌ Failed to submit response:', error);
       throw new InternalServerErrorException(
-        'Failed to submit response: ' + error.message,
+        'Unable to save your response right now. Please try again.',
       );
     }
   }
@@ -428,8 +429,9 @@ export class ResponseService {
       };
     } catch (error) {
       if (error instanceof HttpException) throw error;
+      console.error('❌ Failed to fetch responses:', error);
       throw new InternalServerErrorException(
-        'Failed to fetch responses: ' + error.message,
+        'Unable to load responses right now. Please try again.',
       );
     }
   }
@@ -531,8 +533,9 @@ export class ResponseService {
       };
     } catch (error) {
       if (error instanceof HttpException) throw error;
+      console.error('❌ Failed to update response:', error);
       throw new InternalServerErrorException(
-        'Failed to update response: ' + error.message,
+        'Unable to update your response right now. Please try again.',
       );
     }
   }
@@ -551,8 +554,9 @@ export class ResponseService {
       return await this.prisma.response.delete({ where: { id } });
     } catch (error) {
       if (error instanceof HttpException) throw error;
+      console.error('❌ Failed to delete response:', error);
       throw new InternalServerErrorException(
-        `Failed to delete response: ${error.message}`,
+        'Unable to delete response right now. Please try again.',
       );
     }
   }
@@ -839,8 +843,9 @@ export class ResponseService {
       };
     } catch (error) {
       if (error instanceof HttpException) throw error;
+      console.error('❌ Failed to finalize survey submission:', error);
       throw new InternalServerErrorException(
-        'Failed to finalize survey submission: ' + error.message,
+        'Unable to complete your submission right now. Please try again.',
       );
     }
   }
@@ -912,8 +917,9 @@ export class ResponseService {
       };
     } catch (error) {
       if (error instanceof HttpException) throw error;
+      console.error('❌ Failed to export survey responses:', error);
       throw new InternalServerErrorException(
-        'Failed to export survey responses: ' + error.message,
+        'Unable to export survey responses right now. Please try again.',
       );
     }
   }
